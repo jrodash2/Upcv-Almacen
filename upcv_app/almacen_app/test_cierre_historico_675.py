@@ -16,7 +16,7 @@ from pypdf import PdfReader
 from .cierre_historico_675 import ejecutar, estado_esquema, inspeccionar
 from .models import (
     Articulo, CierreHistorico675, Departamento, DetalleFactura, DetalleRequerimiento,
-    Kardex, Requerimiento, ReversionMovimiento, form1h,
+    Kardex, Requerimiento, ReversionMovimiento, ValorMovimientoInventario, form1h,
 )
 from .views import _procesar_movimientos_kardex
 
@@ -33,14 +33,17 @@ def preparar_caso():
             form1h=factura, articulo=articulo, cantidad=cantidad,
             precio_unitario=Decimal(precio), renglon=294, id_linea=1,
         )
-        return Kardex.objects.get(fuente_factura=detalle)
+        movimiento = Kardex.objects.get(fuente_factura=detalle)
+        ValorMovimientoInventario.objects.filter(movimiento=movimiento).delete()
+        return movimiento
 
     def despacho(pk, cantidad):
         req = Requerimiento.objects.create(pk=pk, departamento=departamento, creado_por=usuario)
-        DetalleRequerimiento.objects.create(
+        detalle = DetalleRequerimiento.objects.create(
             requerimiento=req, articulo=articulo, cantidad=cantidad,
             cantidad_despachada=cantidad, estado='despachado',
         )
+        ValorMovimientoInventario.objects.filter(movimiento__fuente_despacho=detalle).delete()
 
     ingreso(713539, 620, '30.00')
     despacho(867, 620)

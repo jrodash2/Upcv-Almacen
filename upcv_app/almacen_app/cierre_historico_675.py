@@ -16,6 +16,10 @@ from .models import (
 CODIGO = '675'
 RESIDUO = Decimal('411.60')
 LEGADO = ('almacen_app_ajustevaloracion', 'almacen_app_conciliacionvaloracion')
+MIGRACIONES_LEGADAS = {
+    '0062_valoracion_inventario', '0063_estado_borrador_kardex', '0064_despachos_valorizados',
+    '0065_evidencia_conciliacion', '0066_decisiones_conciliacion',
+}
 SECUENCIA = (
     ('INGRESO', 620, '18600.00', 'F713539'),
     ('SALIDA', 620, '18600.00', 867),
@@ -29,8 +33,7 @@ SECUENCIA = (
 def estado_esquema():
     aplicadas = sorted(
         nombre for app, nombre in MigrationRecorder(connection).applied_migrations()
-        if app == 'almacen_app' and nombre[:4] in ('0062', '0063', '0064', '0065', '0066')
-        and nombre != '0062_cierre_historico_675'
+        if app == 'almacen_app' and nombre in MIGRACIONES_LEGADAS
     )
     tablas = set(connection.introspection.table_names())
     return aplicadas, tablas

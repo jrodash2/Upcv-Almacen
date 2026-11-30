@@ -2,7 +2,7 @@ import uuid
 
 from asyncio import open_connection
 from django.core.exceptions import ValidationError
-from django.db import models
+from django.db import connection, models, transaction
 from django.contrib.auth.models import User
 from django.db.models.signals import pre_save
 from django.dispatch import receiver
@@ -184,10 +184,27 @@ class DetalleFactura(models.Model):
             raise ValidationError("Este artículo requiere una fecha de vencimiento.")
         super().clean()
 
+    @transaction.atomic
     def save(self, *args, **kwargs):
+        self.form1h = form1h.objects.select_for_update().get(pk=self.form1h_id)
+        editando = not self._state.adding
+        if editando:
+            anterior = DetalleFactura.objects.select_for_update().get(pk=self.pk)
+            if anterior.form1h_id != self.form1h_id or self.form1h.estado != 'borrador':
+                raise ValidationError('Solo se pueden editar detalles de un 1H en borrador.')
+            list(Articulo.objects.select_for_update().filter(
+                pk__in=(anterior.articulo_id, self.articulo_id)).order_by('pk'))
+        elif self.form1h.estado == 'confirmado':
+            Articulo.objects.select_for_update().get(pk=self.articulo_id)
+            from .valoracion_inventario import saldo_verificado
+            saldo_verificado(self.articulo)
         self.precio_total = self.precio_unitario * self.cantidad
         self.full_clean()  # Asegúrate de ejecutar clean() al guardar
         super().save(*args, **kwargs)
+        if editando:
+            Kardex.objects.filter(fuente_factura=self, estado='activo', tipo_movimiento='INGRESO').update(
+                articulo_id=self.articulo_id, cantidad=self.cantidad,
+            )
 
     def __str__(self):
         stock_total = DetalleFactura.objects.filter(articulo=self.articulo).aggregate(models.Sum('cantidad'))['cantidad__sum'] or 0
@@ -419,6 +436,7 @@ class Kardex(models.Model):
         ('activo', 'Activo'),
         ('revertido', 'Revertido'),
         ('reversion', 'Reversión'),
+        ('borrador_anulado', 'Detalle de borrador retirado'),
     ]
 
     numero_kardex = models.CharField(max_length=20, unique=True, editable=False, blank=True)  # Nuevo campo
@@ -432,8 +450,8 @@ class Kardex(models.Model):
     
     fuente_factura = models.ForeignKey('DetalleFactura', null=True, blank=True, on_delete=models.SET_NULL)
     fuente_asignacion = models.ForeignKey('AsignacionDetalleFactura', null=True, blank=True, on_delete=models.SET_NULL)
-    # Este es el campo que evita duplicados. Debe ser único para cada despacho.
-    fuente_despacho = models.ForeignKey('DetalleRequerimiento', null=True, blank=True, on_delete=models.SET_NULL, unique=True)
+    fuente_despacho = models.ForeignKey('DetalleRequerimiento', null=True, blank=True, on_delete=models.SET_NULL)
+    valor_despacho_acumulado = models.PositiveIntegerField(null=True, editable=False)
     
     observacion = models.TextField(null=True, blank=True)
     estado = models.CharField(max_length=20, choices=ESTADO_CHOICES, default='activo')
@@ -447,15 +465,32 @@ class Kardex(models.Model):
     motivo_reversion = models.TextField(null=True, blank=True)
 
     class Meta:
-        ordering = ['fecha', 'id']  # Orden cronológico
+        ordering = ['fecha', 'id']
+        constraints = [models.UniqueConstraint(
+            fields=['fuente_despacho', 'valor_despacho_acumulado'], name='inventario_despacho_acumulado_unico',
+        )]
 
     def __str__(self):
         return f'Kardex #{self.numero_kardex} - {self.tipo_movimiento} {self.cantidad} {self.articulo.nombre} ({self.fecha.date()})'
 
+    @transaction.atomic
     def save(self, *args, **kwargs):
-        # Calcular saldo actual
-        ultimo_kardex = Kardex.objects.filter(articulo=self.articulo).order_by('-fecha', '-id').first()
-        self.saldo_anterior = ultimo_kardex.saldo_actual if ultimo_kardex else 0
+        if not self._state.adding:
+            return super().save(*args, **kwargs)
+        Articulo.objects.select_for_update().get(pk=self.articulo_id)
+        if self.fuente_despacho_id or self.estado == 'reversion' or (
+            self.fuente_factura_id and self.fuente_factura.form1h.estado == 'confirmado'
+        ):
+            from .valoracion_inventario import movimientos_fisicos
+
+            totales = movimientos_fisicos(self.articulo).aggregate(
+                ingresos=Sum('cantidad', filter=models.Q(tipo_movimiento__in=('INGRESO', 'ENTRADA'))),
+                salidas=Sum('cantidad', filter=models.Q(tipo_movimiento='SALIDA')),
+            )
+            self.saldo_anterior = (totales['ingresos'] or 0) - (totales['salidas'] or 0)
+        else:
+            ultimo = Kardex.objects.filter(articulo_id=self.articulo_id).order_by('-fecha', '-id').first()
+            self.saldo_anterior = ultimo.saldo_actual if ultimo else 0
 
         if self.tipo_movimiento == 'INGRESO':
             self.saldo_actual = self.saldo_anterior + self.cantidad
@@ -464,6 +499,9 @@ class Kardex(models.Model):
 
         # Generar número de Kardex único si no existe
         if not self.numero_kardex:
+            if connection.vendor == 'postgresql':
+                with connection.cursor() as cursor:
+                    cursor.execute('SELECT pg_advisory_xact_lock(%s)', [7561201])
             ultimo = Kardex.objects.all().order_by('-id').first()
             ultimo_numero = 0
             if ultimo and ultimo.numero_kardex:
@@ -861,6 +899,15 @@ class DetalleRequerimiento(models.Model):
         ('despachado', 'Despachado'),
     ], default='pendiente')
 
+    @transaction.atomic
+    def save(self, *args, **kwargs):
+        if self.estado in ('parcial', 'despachado') and self.cantidad_despachada:
+            Articulo.objects.select_for_update().get(pk=self.articulo_id)
+            self._despacho_anterior = 0 if self._state.adding else (
+                DetalleRequerimiento.all_objects.values_list('cantidad_despachada', flat=True).get(pk=self.pk)
+            )
+        return super().save(*args, **kwargs)
+
     def __str__(self):
         return f"{self.articulo.nombre} x {self.cantidad}"
 
@@ -982,4 +1029,31 @@ class CierreHistorico675(models.Model):
         constraints = [models.CheckConstraint(
             condition=models.Q(saldo_anterior='411.60', importe='-411.60', saldo_posterior='0.00'),
             name='cierre_historico_675_importes',
+        )]
+
+
+class ValorMovimientoInventario(models.Model):
+    movimiento = models.OneToOneField(Kardex, on_delete=models.PROTECT, related_name='valoracion_nueva')
+    importe = models.DecimalField(max_digits=28, decimal_places=2)
+    fecha_efectiva = models.DateTimeField()
+
+    class Meta:
+        constraints = [models.CheckConstraint(
+            condition=models.Q(importe__gte=0), name='valor_movimiento_inventario_no_negativo',
+        )]
+
+
+class CompensacionInventario(models.Model):
+    reversion = models.OneToOneField(ReversionMovimiento, on_delete=models.PROTECT)
+    usuario = models.ForeignKey(User, on_delete=models.PROTECT)
+    fecha = models.DateTimeField(auto_now_add=True)
+    motivo = models.TextField()
+    saldo_anterior = models.DecimalField(max_digits=28, decimal_places=2)
+    importe = models.DecimalField(max_digits=28, decimal_places=2)
+    saldo_posterior = models.DecimalField(max_digits=28, decimal_places=2, default=0)
+
+    class Meta:
+        constraints = [models.CheckConstraint(
+            condition=models.Q(saldo_posterior=0, saldo_anterior=-models.F('importe'))
+            & ~models.Q(importe=0), name='compensacion_inventario_cierre_cero',
         )]

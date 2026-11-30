@@ -1,3 +1,4 @@
+from . import valoracion_inventario as valoracion
 import uuid
 
 from .consumo_historico_division import contexto_lectura, lectura_consumos
@@ -164,6 +165,10 @@ def confirmar_carga_inicial(request):
                 fecha_factura=timezone.localdate(),
             )
             contador, _ = ContadorDetalleFactura.objects.select_for_update().get_or_create(id=1)
+            from django.db.models.functions import Lower
+
+            list(Articulo.objects.select_for_update().alias(codigo_normalizado=Lower('codigo')).filter(
+                codigo_normalizado__in=[fila['codigo'].lower() for fila in filas]).order_by('pk'))
             for fila in filas:
                 categoria = None
                 if fila['categoria']:
@@ -538,8 +543,8 @@ def despachar_requerimiento(request, requerimiento_id):
             pk__in=requerimiento.detalles.values_list('articulo_id',flat=True)).order_by('pk'))
         bloquear_departamento(requerimiento.departamento)
         requerimiento = Requerimiento.objects.select_for_update().get(pk=requerimiento.pk)
-        if requerimiento.estado != 'enviado':
-            raise ValidationError("Solo se pueden despachar requerimientos en estado 'enviado'.")
+        if requerimiento.estado not in ('enviado', 'parcial'):
+            raise ValidationError('Solo se pueden despachar requerimientos enviados o parciales.')
         detalles = list(requerimiento.detalles.order_by('pk'))
         if not detalles:
             raise ValidationError('El requerimiento no tiene detalles para despachar.')
@@ -580,12 +585,10 @@ def despachar_requerimiento(request, requerimiento_id):
         # Validar todo antes de escribir. Bloquear artículos base, sin joins opcionales.
         list(Articulo.objects.select_for_update().filter(pk__in=por_articulo).order_by('pk'))
         for articulo_id, cantidad in por_articulo.items():
-            lotes = DetalleFactura.objects.filter(articulo_id=articulo_id, form1h__estado='confirmado').annotate(
-                total_salidas=Coalesce(Sum('kardex__cantidad', filter=Q(kardex__tipo_movimiento='SALIDA', kardex__fuente_factura__isnull=False)), 0),
-                stock_disponible=F('cantidad') - F('total_salidas'),
-            ).filter(stock_disponible__gt=0)
-            if cantidad > sum(lote.stock_disponible for lote in lotes):
-                raise ValidationError('No hay suficiente stock físico disponible para despachar el requerimiento.')
+            if cantidad:
+                _, unidades, _ = valoracion.saldo_verificado(Articulo.objects.get(pk=articulo_id))
+                if cantidad > unidades:
+                    raise ValidationError('No hay suficiente stock físico disponible para despachar el requerimiento.')
         for detalle, cantidad, delta, ds in plan:
             if not delta:
                 continue
@@ -994,8 +997,8 @@ def detalle_requerimiento(request, requerimiento_id):
         return redirect('almacen:acceso_denegado')
 
     puede_gestionar_requerimiento = (not es_gestor) and (es_admin or (es_departamento and tiene_departamento_asignado))
-    puede_despachar_requerimiento = es_admin or es_almacen
-    puede_anular_requerimiento = puede_despachar_requerimiento and requerimiento.estado in ['pendiente', 'enviado']
+    puede_despachar_requerimiento = (es_admin or es_almacen) and requerimiento.estado in ('enviado', 'parcial')
+    puede_anular_requerimiento = (es_admin or es_almacen) and requerimiento.estado in ('pendiente', 'enviado')
 
     bloquear_departamento(requerimiento.departamento)
     requerimiento = Requerimiento.objects.select_for_update().get(pk=requerimiento.pk)
@@ -1127,6 +1130,9 @@ def editar_detalle_requerimiento(request):
             detalle = DetalleRequerimiento.objects.get(id=detalle_id)
             bloquear_departamento(detalle.requerimiento.departamento)
             detalle = DetalleRequerimiento.objects.select_for_update().get(pk=detalle.pk)
+            if detalle.cantidad_despachada:
+                messages.error(request, 'Una línea con entregas conserva su artículo y cantidades.')
+                return redirect('almacen:detalle_requerimiento', requerimiento_id=detalle.requerimiento_id)
             if detalle.requerimiento.solicitudes_origen.exists():
                 messages.error(request, 'Este detalle conserva una fuente reservada. Anule el requerimiento y cree una nueva solicitud para cambiar su desglose.')
                 return redirect('almacen:detalle_requerimiento', requerimiento_id=detalle.requerimiento_id)
@@ -1162,104 +1168,8 @@ from django.template.loader import render_to_string
 from weasyprint import HTML
 
 
-def es_movimiento_entrada(tipo):
-    return str(tipo).upper() in ['INGRESO', 'ENTRADA']
-
-
-def es_movimiento_salida(tipo):
-    return str(tipo).upper() == 'SALIDA'
-
-
 def _procesar_movimientos_kardex(articulo, *, incluir_cierre=True):
-    from .models import CierreHistorico675
-
-    cierre = None
-    if incluir_cierre and articulo.codigo == '675':
-        cierre = CierreHistorico675.objects.filter(articulo=articulo).select_related('reversion').first()
-    movimientos = list(
-        Kardex.objects.filter(articulo=articulo).exclude(
-            Q(tipo_movimiento='INGRESO', fuente_factura__isnull=False)
-            & ~Q(fuente_factura__form1h__estado='confirmado') & ~Q(estado='reversion'))
-        .select_related('fuente_factura')
-        .order_by('fecha', 'id')
-    )
-    reversiones = ReversionMovimiento.objects.filter(
-        movimiento_reversion_id__in=[movimiento.id for movimiento in movimientos]
-    ).values_list('movimiento_reversion_id', 'movimiento_original_id')
-    originales_por_reversion = dict(reversiones)
-    costos_por_movimiento = {}
-
-    saldo_unidades = 0
-    saldo_costo = Decimal('0.00')
-    totales = {
-        'total_ingresos': 0,
-        'total_costo_ingresos': Decimal('0.00'),
-        'total_salidas': 0,
-        'total_costo_salidas': Decimal('0.00'),
-    }
-
-    for movimiento in movimientos:
-        cantidad = movimiento.cantidad or 0
-        cantidad_decimal = Decimal(cantidad)
-        es_entrada = es_movimiento_entrada(movimiento.tipo_movimiento)
-        es_salida = es_movimiento_salida(movimiento.tipo_movimiento)
-        original_id = originales_por_reversion.get(movimiento.id)
-        es_reversion = original_id is not None
-
-        if es_reversion:
-            costo_unitario = costos_por_movimiento.get(original_id, Decimal('0.00'))
-        elif movimiento.fuente_factura_id:
-            costo_unitario = Decimal(
-                movimiento.fuente_factura.precio_unitario or 0
-            )
-        elif es_salida and saldo_unidades > 0:
-            costo_unitario = saldo_costo / Decimal(saldo_unidades)
-        else:
-            costo_unitario = Decimal('0.00')
-
-        costo_unitario = costo_unitario.quantize(Decimal('0.01'))
-        costo_total = (cantidad_decimal * costo_unitario).quantize(Decimal('0.01'))
-        costos_por_movimiento[movimiento.id] = costo_unitario
-
-        movimiento.es_entrada = es_entrada
-        movimiento.es_salida = es_salida
-        movimiento.es_reversion = es_reversion or movimiento.estado == 'reversion'
-        movimiento.esta_revertido = movimiento.estado == 'revertido'
-        movimiento.precio_unitario = costo_unitario
-        movimiento.precio_total = costo_total
-        movimiento.sin_costo = costo_unitario == 0 and cantidad > 0
-        movimiento.entrada_cantidad = cantidad if es_entrada else 0
-        movimiento.entrada_costo_total = costo_total if es_entrada else Decimal('0.00')
-        movimiento.salida_cantidad = cantidad if es_salida else 0
-        movimiento.salida_costo_total = costo_total if es_salida else Decimal('0.00')
-
-        if es_entrada:
-            saldo_unidades += cantidad
-            saldo_costo += costo_total
-            totales['total_ingresos'] += cantidad
-            totales['total_costo_ingresos'] += costo_total
-        elif es_salida:
-            saldo_unidades -= cantidad
-            saldo_costo -= costo_total
-            totales['total_salidas'] += cantidad
-            totales['total_costo_salidas'] += costo_total
-
-        if cierre and cierre.reversion.movimiento_reversion_id == movimiento.pk:
-            saldo_costo += cierre.importe
-
-        saldo_costo = saldo_costo.quantize(Decimal('0.01'))
-        movimiento.saldo_calculado = saldo_unidades
-        movimiento.saldo_costo_total = saldo_costo
-        movimiento.precio_unitario_saldo = (
-            (saldo_costo / Decimal(saldo_unidades)).quantize(Decimal('0.01'))
-            if saldo_unidades > 0
-            else Decimal('0.00')
-        )
-
-    totales['saldo_final_unidades'] = saldo_unidades
-    totales['saldo_final_costo'] = saldo_costo
-    return movimientos, totales
-
+    return valoracion.reconstruir(articulo, incluir_cierre=incluir_cierre)
 
 @login_required
 @grupo_requerido('Administrador', 'Almacen')
@@ -1531,6 +1441,7 @@ def construir_stock_list_administrador():
         departamentos = ", ".join(departamentos_vigentes_dict.get(articulo_id, [])) or "Sin compromiso vigente"
         divisiones = ", ".join(divisiones_dict.get(articulo_id, [])) or "Sin compromiso vigente"
 
+        _, valor_stock = valoracion.reconstruir(Articulo.objects.get(pk=articulo_id))
         stock_list.append({
             'articulo_id': articulo_id,
             'articulo_codigo': item.get('articulo__codigo'),
@@ -1538,6 +1449,7 @@ def construir_stock_list_administrador():
             'categoria': item.get('articulo__categoria__nombre'),
             'articulo': item['articulo__nombre'],
             'ingresado': total_ingresado,
+            'valor_existencias': valor_stock['saldo_final_costo'],
             'existencia_fisica': globales['existencia_fisica'],
             'liberado_divisiones': globales['liberado_divisiones'],
             'comprometido_directo': globales['comprometido_directo'],
@@ -2100,8 +2012,12 @@ def anular_requerimiento(request, requerimiento_id):
 @login_required
 @grupo_requerido('Administrador', 'Almacen')
 @require_POST
+@transaction.atomic
 def anular_form1h(request, form1h_id):
-    formulario = get_object_or_404(form1h, id=form1h_id)
+    formulario = get_object_or_404(form1h.objects.select_for_update(), id=form1h_id)
+    if formulario.estado == 'confirmado':
+        messages.error(request, 'Un formulario confirmado requiere una reversión documentada.')
+        return redirect('almacen:agregar_detalle_factura', form1h_id=form1h_id)
 
     if formulario.estado != 'anulado':
         formulario.estado = 'anulado'
@@ -2174,6 +2090,9 @@ def agregar_detalle_factura(request, form1h_id):
     unidades = UnidadDeMedida.objects.all()
 
     if request.method == "POST":
+        if form1h_instance.estado != 'borrador':
+            messages.error(request, 'Solo se pueden editar documentos en borrador.')
+            return redirect('almacen:agregar_detalle_factura', form1h_id=form1h_id)
         # Obtener listas de folio y nomenclatura
         folios = request.POST.getlist('folio_inventario[]')
         nomenclaturas = request.POST.getlist('nomenclatura[]')
@@ -2457,12 +2376,18 @@ def buscar_proveedor_por_nit(request, nit):
         return JsonResponse({'error': 'Proveedor no encontrado'}, status=404)
 
 
+@login_required
+@grupo_requerido('Administrador', 'Almacen')
+@require_POST
+@transaction.atomic
 def eliminar_detalle_factura(request, detalle_id):
-    if request.method == "POST":
-        detalle = get_object_or_404(DetalleFactura, id=detalle_id)
-        detalle.delete()
-        return JsonResponse({'success': True})  # Respuesta JSON para indicar éxito
-    return JsonResponse({'success': False}, status=400)  # Respuesta en caso de error
+    detalle = get_object_or_404(DetalleFactura, pk=detalle_id)
+    documento = form1h.objects.select_for_update().get(pk=detalle.form1h_id)
+    if documento.estado == 'confirmado':
+        return JsonResponse({'success': False, 'error': 'El formulario está confirmado.'}, status=409)
+    detalle.delete()
+    return JsonResponse({'success': True})
+
 
 def obtener_detalle_factura(request, detalle_id):
     detalle = get_object_or_404(DetalleFactura, id=detalle_id)
@@ -2477,10 +2402,17 @@ def obtener_detalle_factura(request, detalle_id):
 
 @login_required
 @grupo_requerido('Administrador', 'Almacen')  
+@transaction.atomic
 def editar_detalle_factura(request):
     if request.method == 'POST':
         detalle_id = request.POST.get("detalle_id")  # Obtener el ID del detalle
         detalle = get_object_or_404(DetalleFactura, id=detalle_id)  # Buscar el detalle existente
+
+        documento = form1h.objects.select_for_update().get(pk=detalle.form1h_id)
+        destino = redirect('almacen:agregar_detalle_factura', form1h_id=documento.pk)
+        if documento.estado != 'borrador':
+            messages.error(request, 'Solo se pueden editar detalles de un borrador.')
+            return destino
 
         # Obtener el artículo y validar si requiere fecha de vencimiento
         articulo_id = request.POST.get("articulo")
@@ -2496,8 +2428,12 @@ def editar_detalle_factura(request):
 
         # Actualizar los campos del detalle
         detalle.articulo_id = articulo_id
-        detalle.cantidad = int(request.POST.get("cantidad"))  # Convertir a entero
-        detalle.precio_unitario = float(request.POST.get("precio_unitario"))  # Convertir a flotante
+        try:
+            detalle.cantidad = int(request.POST.get('cantidad', ''))
+            detalle.precio_unitario = Decimal(request.POST.get('precio_unitario', ''))
+        except (ValueError, InvalidOperation):
+            messages.error(request, 'Ingrese una cantidad y un precio válidos.')
+            return destino
         try:
             detalle.renglon = int(articulo.renglon_presupuestario or 0)
         except (TypeError, ValueError):
@@ -2508,7 +2444,11 @@ def editar_detalle_factura(request):
         if fecha_vencimiento:
             detalle.fecha_vencimiento = fecha_vencimiento
         
-        detalle.save()
+        try:
+            detalle.save()
+        except ValidationError as error:
+            messages.error(request, '; '.join(error.messages))
+            return destino
 
         # Redirigir después de la actualización
         return redirect('almacen:agregar_detalle_factura', form1h_id=detalle.form1h.id)
@@ -2833,17 +2773,6 @@ def _movimiento_corresponde_departamento(movimiento, departamento_ids):
     return movimiento.tipo_movimiento == 'INGRESO'
 
 
-def _costo_entrada_kardex(movimiento):
-    if movimiento.fuente_factura_id and movimiento.fuente_factura:
-        precio_unitario = _moneda(movimiento.fuente_factura.precio_unitario)
-        precio_total = _moneda(movimiento.fuente_factura.precio_total)
-        sin_costo = precio_unitario <= 0
-        if precio_total > 0 and movimiento.fuente_factura.cantidad == movimiento.cantidad:
-            return precio_unitario, precio_total, sin_costo
-        return precio_unitario, _moneda(precio_unitario * Decimal(movimiento.cantidad or 0)), sin_costo
-    return Decimal('0.00'), Decimal('0.00'), True
-
-
 def _datos_departamento_movimiento(movimiento):
     if movimiento.fuente_asignacion_id:
         return movimiento.fuente_asignacion.destino.nombre
@@ -2867,42 +2796,31 @@ def _calcular_movimientos_valorizados(articulo, departamento_ids, fecha_inicio=N
         'tuvo_movimientos': False,
     }
 
-    movimientos = Kardex.objects.filter(articulo=articulo).exclude(
-        Q(tipo_movimiento='INGRESO', fuente_factura__isnull=False)
-        & ~Q(fuente_factura__form1h__estado='confirmado') & ~Q(estado='reversion')).select_related(
-        'fuente_factura', 'fuente_asignacion__destino', 'fuente_despacho__requerimiento__departamento'
-    ).order_by('fecha', 'id')
-
+    movimientos, totales = valoracion.reconstruir(articulo)
+    legados = totales['ajustes_legados'] if departamento_ids is None else ()
+    ajuste_inicial = sum((importe for fecha, importe in legados
+                          if fecha_inicio and timezone.localdate(fecha) < fecha_inicio), valoracion.CERO)
+    ajuste_periodo = sum((importe for fecha, importe in legados
+                          if (not fecha_inicio or timezone.localdate(fecha) >= fecha_inicio)
+                          and (not fecha_fin or timezone.localdate(fecha) <= fecha_fin)), valoracion.CERO)
+    ajustes = valoracion.CERO
     for mov in movimientos:
-        if not _movimiento_corresponde_departamento(mov, departamento_ids):
+        origen = mov.movimiento_revertido if mov.movimiento_revertido_id else mov
+        if not _movimiento_corresponde_departamento(origen, departamento_ids):
             continue
         resumen['tuvo_movimientos'] = True
-        cantidad = mov.cantidad or 0
-        cantidad_decimal = Decimal(cantidad)
-        es_ingreso = mov.tipo_movimiento in ['INGRESO', 'ENTRADA']
-        es_salida = mov.tipo_movimiento in ['SALIDA', 'EGRESO']
-        costo_unitario = Decimal('0.00')
-        monto = Decimal('0.00')
-        sin_costo_movimiento = False
-
-        if es_ingreso:
-            costo_unitario, monto, sin_costo_movimiento = _costo_entrada_kardex(mov)
-            saldo_cantidad += cantidad
-            saldo_monto = _moneda(saldo_monto + monto)
-        elif es_salida:
-            costo_unitario = _moneda(saldo_monto / Decimal(saldo_cantidad)) if saldo_cantidad > 0 else Decimal('0.00')
-            monto = _moneda(costo_unitario * cantidad_decimal)
-            if costo_unitario == 0 and cantidad > 0:
-                sin_costo_movimiento = True
-            saldo_cantidad -= cantidad
-            saldo_monto = _moneda(saldo_monto - monto)
-        else:
-            continue
+        cantidad = mov.cantidad
+        es_ingreso, es_salida = mov.es_entrada, mov.es_salida
+        costo_unitario, monto = mov.precio_unitario, mov.precio_total
+        sin_costo_movimiento = mov.sin_costo
+        ajuste = mov.ajuste_valoracion if departamento_ids is None else valoracion.CERO
+        saldo_cantidad += mov.entrada_cantidad - mov.salida_cantidad
+        saldo_monto += mov.entrada_costo_total - mov.salida_costo_total + ajuste
 
         if sin_costo_movimiento:
             resumen['sin_costo'] = True
 
-        fecha_mov = mov.fecha.date()
+        fecha_mov = timezone.localdate(mov.fecha)
         dentro_rango = (not fecha_inicio or fecha_mov >= fecha_inicio) and (not fecha_fin or fecha_mov <= fecha_fin)
         if fecha_inicio and fecha_mov < fecha_inicio:
             resumen['saldo_inicial_cantidad'] = saldo_cantidad
@@ -2918,17 +2836,19 @@ def _calcular_movimientos_valorizados(articulo, departamento_ids, fecha_inicio=N
             resumen['salidas_cantidad'] += cantidad
             resumen['salidas_monto'] = _moneda(resumen['salidas_monto'] + monto)
 
+        ajustes += ajuste
         resumen['movimientos'].append({
             'fecha': mov.fecha,
             'tipo_movimiento': mov.tipo_movimiento,
             'referencia': mov.numero_kardex,
-            'departamento': _datos_departamento_movimiento(mov),
+            'departamento': _datos_departamento_movimiento(origen),
             'entrada_cantidad': cantidad if es_ingreso else 0,
             'entrada_monto': monto if es_ingreso else Decimal('0.00'),
             'salida_cantidad': cantidad if es_salida else 0,
             'salida_monto': monto if es_salida else Decimal('0.00'),
             'saldo_cantidad': saldo_cantidad,
-            'saldo_monto': saldo_monto,
+            'saldo_monto': saldo_monto + sum(
+                (importe for fecha, importe in legados if fecha <= mov.fecha), valoracion.CERO),
             'costo_unitario': costo_unitario,
             'sin_costo': sin_costo_movimiento,
             'revisar': saldo_cantidad < 0 or saldo_monto < 0,
@@ -2938,8 +2858,10 @@ def _calcular_movimientos_valorizados(articulo, departamento_ids, fecha_inicio=N
     if not fecha_inicio:
         resumen['saldo_inicial_cantidad'] = 0
         resumen['saldo_inicial_monto'] = Decimal('0.00')
+    resumen['saldo_inicial_monto'] += ajuste_inicial
+    ajustes += ajuste_periodo
     resumen['saldo_final_cantidad'] = resumen['saldo_inicial_cantidad'] + resumen['entradas_cantidad'] - resumen['salidas_cantidad']
-    resumen['saldo_final_monto'] = _moneda(resumen['saldo_inicial_monto'] + resumen['entradas_monto'] - resumen['salidas_monto'])
+    resumen['saldo_final_monto'] = _moneda(resumen['saldo_inicial_monto'] + resumen['entradas_monto'] - resumen['salidas_monto'] + ajustes)
     resumen['costo_promedio'] = _moneda(resumen['saldo_final_monto'] / Decimal(resumen['saldo_final_cantidad'])) if resumen['saldo_final_cantidad'] > 0 else Decimal('0.00')
     resumen['revisar'] = resumen['saldo_final_cantidad'] < 0 or resumen['saldo_final_monto'] < 0
     return resumen
@@ -3577,6 +3499,7 @@ def crear_reversion(request, kardex_id):
                         'actual del artículo no es suficiente.'
                     )
 
+                importe, residuo = valoracion.preparar_reversion(movimiento)
                 justificacion = form.cleaned_data['justificacion']
                 tipo_inverso = 'SALIDA' if movimiento.tipo_movimiento == 'INGRESO' else 'INGRESO'
                 movimiento_inverso = Kardex.objects.create(
@@ -3591,6 +3514,7 @@ def crear_reversion(request, kardex_id):
                         f'Justificación: {justificacion}'
                     ),
                 )
+                valoracion.registrar_importe(movimiento_inverso, importe)
                 reversion = ReversionMovimiento.objects.create(
                     movimiento_original=movimiento,
                     movimiento_reversion=movimiento_inverso,
@@ -3607,8 +3531,9 @@ def crear_reversion(request, kardex_id):
                 Kardex.objects.filter(pk=movimiento.pk).update(
                     estado='revertido', motivo_reversion=justificacion,
                 )
+                valoracion.cerrar_reversion(reversion, residuo)
         except ValidationError as error:
-            form.add_error(None, error.message)
+            form.add_error(None, error)
         except IntegrityError:
             form.add_error(None, 'Este movimiento ya fue revertido.')
         else:

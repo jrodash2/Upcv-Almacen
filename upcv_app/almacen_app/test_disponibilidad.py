@@ -226,14 +226,14 @@ class FuentesDisponibilidadTests(TestCase):
         self.crear([(self.a, 3, False)], [f'V:{source.pk}'])
         req = self.convertir(SolicitudRequerimiento.objects.get())
         detalle = req.detalles.get()
+        self.client.get(reverse('almacen:enviar_requerimiento', args=[req.pk]))
         url = reverse('almacen:despachar_requerimiento', args=[req.pk])
         for cantidad, esperado in [(1, (2, 1)), (1, (2, 1)), (3, (0, 3))]:
-            req.estado = 'enviado'
-            req.save()
             self.client.post(url, {f'cantidades[{detalle.pk}]': cantidad})
             source.refresh_from_db()
             self.assertEqual((source.cantidad_reservada, source.cantidad_consumida), esperado)
-        self.assertEqual(Kardex.objects.filter(tipo_movimiento='SALIDA').count(), 1)
+        self.assertEqual(list(Kardex.objects.filter(fuente_despacho=detalle).values_list(
+            'cantidad', 'valor_despacho_acumulado')), [(1, 1), (2, 3)])
 
     def test_reserva_directa_historica_no_se_reescribe(self):
         solicitud = SolicitudRequerimiento.objects.create(departamento=self.dept, usuario_solicitante=self.user)

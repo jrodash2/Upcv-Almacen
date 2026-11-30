@@ -130,13 +130,20 @@ class ReversionesViewsTests(TestCase):
         )
         self.administrador.groups.add(administradores)
         self.gestor = User.objects.create_user(username="gestor", password="secreto")
-        self.gestor.groups.add(Group.objects.create(name="Gestor"))
+        self.gestor.groups.add(Group.objects.get_or_create(name="Gestor")[0])
         self.articulo = Articulo.objects.create(codigo="REV-001", nombre="Prueba")
 
-    def test_administrador_revierte_ingreso_y_no_puede_repetirlo(self):
-        original = Kardex.objects.create(
-            articulo=self.articulo, tipo_movimiento="INGRESO", cantidad=10
+    def ingreso_confirmado(self, cantidad):
+        Serie.objects.create(serie="REV", numero_inicial=1, numero_final=100, activo=True)
+        formulario = form1h.objects.create(numero_factura="REV", estado="confirmado")
+        detalle = DetalleFactura.objects.create(
+            articulo=self.articulo, form1h=formulario, cantidad=cantidad,
+            precio_unitario=Decimal("12.10"), id_linea=1, renglon=100,
         )
+        return Kardex.objects.get(fuente_factura=detalle)
+
+    def test_administrador_revierte_ingreso_y_no_puede_repetirlo(self):
+        original = self.ingreso_confirmado(10)
         self.client.force_login(self.administrador)
 
         respuesta = self.client.post(
@@ -162,9 +169,7 @@ class ReversionesViewsTests(TestCase):
         self.assertEqual(ReversionMovimiento.objects.count(), 1)
 
     def test_reversion_de_salida_genera_ingreso(self):
-        Kardex.objects.create(
-            articulo=self.articulo, tipo_movimiento="INGRESO", cantidad=10
-        )
+        self.ingreso_confirmado(10)
         salida = Kardex.objects.create(
             articulo=self.articulo, tipo_movimiento="SALIDA", cantidad=4
         )
@@ -180,9 +185,7 @@ class ReversionesViewsTests(TestCase):
         self.assertEqual(reversion.movimiento_reversion.saldo_actual, 10)
 
     def test_no_revierte_ingreso_sin_existencia_suficiente(self):
-        ingreso = Kardex.objects.create(
-            articulo=self.articulo, tipo_movimiento="INGRESO", cantidad=10
-        )
+        ingreso = self.ingreso_confirmado(10)
         Kardex.objects.create(
             articulo=self.articulo, tipo_movimiento="SALIDA", cantidad=6
         )
@@ -206,15 +209,13 @@ class ReversionesViewsTests(TestCase):
 
         respuesta = self.client.get(reverse("almacen:reversiones_historial"))
 
-        self.assertRedirects(respuesta, reverse("almacen:acceso_denegado"))
+        self.assertRedirects(respuesta, reverse("almacen:acceso_denegado"), target_status_code=403)
 
     def test_movimientos_muestra_administrador_en_original_e_inverso(self):
         self.administrador.first_name = "Julio Rene"
         self.administrador.last_name = "Rodas Hernandez"
         self.administrador.save(update_fields=["first_name", "last_name"])
-        Kardex.objects.create(
-            articulo=self.articulo, tipo_movimiento="INGRESO", cantidad=10
-        )
+        self.ingreso_confirmado(10)
         salida = Kardex.objects.create(
             articulo=self.articulo, tipo_movimiento="SALIDA", cantidad=2
         )
@@ -245,9 +246,7 @@ class ReversionesViewsTests(TestCase):
         self.assertContains(respuesta, "Julio Rene Rodas Hernandez")
 
     def test_movimientos_usa_username_si_administrador_no_tiene_nombre(self):
-        Kardex.objects.create(
-            articulo=self.articulo, tipo_movimiento="INGRESO", cantidad=2
-        )
+        self.ingreso_confirmado(2)
         salida = Kardex.objects.create(
             articulo=self.articulo, tipo_movimiento="SALIDA", cantidad=1
         )
@@ -278,24 +277,21 @@ class CalculoKardexConReversionesTests(TestCase):
         Serie.objects.create(
             serie="F", numero_inicial=1, numero_final=100, activo=True
         )
-        formulario = form1h.objects.create(numero_factura="FACT-REV-1")
-        self.detalle = DetalleFactura.objects.create(
+
+    def ingreso_confirmado(self, cantidad):
+        formulario = form1h.objects.create(numero_factura="FACT-REV-1", estado="confirmado")
+        detalle = DetalleFactura.objects.create(
             form1h=formulario,
             articulo=self.articulo,
-            cantidad=226,
+            cantidad=cantidad,
             precio_unitario=Decimal("12.10"),
-            precio_total=Decimal("2734.60"),
             id_linea=1,
             renglon=100,
         )
+        return Kardex.objects.get(fuente_factura=detalle)
 
     def test_reversion_de_salida_cuadra_filas_y_totales(self):
-        Kardex.objects.create(
-            articulo=self.articulo,
-            tipo_movimiento="INGRESO",
-            cantidad=226,
-            fuente_factura=self.detalle,
-        )
+        self.ingreso_confirmado(226)
         salida = Kardex.objects.create(
             articulo=self.articulo, tipo_movimiento="SALIDA", cantidad=2
         )
@@ -335,12 +331,7 @@ class CalculoKardexConReversionesTests(TestCase):
         self.assertEqual(totales["saldo_final_costo"], Decimal("2734.60"))
 
     def test_reversion_de_ingreso_conserva_costo_original(self):
-        ingreso = Kardex.objects.create(
-            articulo=self.articulo,
-            tipo_movimiento="INGRESO",
-            cantidad=10,
-            fuente_factura=self.detalle,
-        )
+        ingreso = self.ingreso_confirmado(10)
         movimiento_reversion = Kardex.objects.create(
             articulo=self.articulo,
             tipo_movimiento="SALIDA",
@@ -366,12 +357,7 @@ class CalculoKardexConReversionesTests(TestCase):
         self.assertEqual(totales["saldo_final_costo"], Decimal("0.00"))
 
     def test_kardex_sin_reversion_mantiene_saldo_secuencial(self):
-        Kardex.objects.create(
-            articulo=self.articulo,
-            tipo_movimiento="INGRESO",
-            cantidad=226,
-            fuente_factura=self.detalle,
-        )
+        self.ingreso_confirmado(226)
         Kardex.objects.create(
             articulo=self.articulo, tipo_movimiento="SALIDA", cantidad=2
         )
