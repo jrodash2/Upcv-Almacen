@@ -89,6 +89,7 @@ urlpatterns = [
     
     # Kardex
     path('kardex/<int:articulo_id>/', views.historial_kardex_articulo, name='historial_kardex'),
+    path('kardex/<int:articulo_id>/excel/', views.exportar_kardex_excel, name='exportar_kardex_excel'),
     path('kardex/<int:articulo_id>/exportar/', views.exportar_kardex_pdf, name='exportar_kardex_pdf'),
 
     # Reversiones (solo Administrador)

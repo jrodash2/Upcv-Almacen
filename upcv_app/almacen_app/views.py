@@ -1170,7 +1170,12 @@ def es_movimiento_salida(tipo):
     return str(tipo).upper() == 'SALIDA'
 
 
-def _procesar_movimientos_kardex(articulo):
+def _procesar_movimientos_kardex(articulo, *, incluir_cierre=True):
+    from .models import CierreHistorico675
+
+    cierre = None
+    if incluir_cierre and articulo.codigo == '675':
+        cierre = CierreHistorico675.objects.filter(articulo=articulo).select_related('reversion').first()
     movimientos = list(
         Kardex.objects.filter(articulo=articulo).exclude(
             Q(tipo_movimiento='INGRESO', fuente_factura__isnull=False)
@@ -1239,6 +1244,9 @@ def _procesar_movimientos_kardex(articulo):
             totales['total_salidas'] += cantidad
             totales['total_costo_salidas'] += costo_total
 
+        if cierre and cierre.reversion.movimiento_reversion_id == movimiento.pk:
+            saldo_costo += cierre.importe
+
         saldo_costo = saldo_costo.quantize(Decimal('0.01'))
         movimiento.saldo_calculado = saldo_unidades
         movimiento.saldo_costo_total = saldo_costo
@@ -1251,6 +1259,33 @@ def _procesar_movimientos_kardex(articulo):
     totales['saldo_final_unidades'] = saldo_unidades
     totales['saldo_final_costo'] = saldo_costo
     return movimientos, totales
+
+
+@login_required
+@grupo_requerido('Administrador', 'Almacen')
+@require_GET
+def exportar_kardex_excel(request, articulo_id):
+    articulo = get_object_or_404(Articulo, pk=articulo_id)
+    movimientos, _ = _procesar_movimientos_kardex(articulo)
+    libro = Workbook()
+    hoja = libro.active
+    hoja.title = 'Kardex'
+    hoja.append(['Fecha', 'Tipo', 'Entrada', 'Costo U.', 'Costo entrada', 'Salida',
+                 'Costo salida', 'Saldo', 'Costo saldo', 'Estado', 'Observación'])
+    for mov in movimientos:
+        estado = ('Revertido' if mov.esta_revertido else 'Reversión' if mov.es_reversion
+                  else 'Revisar costo' if mov.sin_costo else 'Activo')
+        hoja.append([timezone.localdate(mov.fecha).strftime('%d/%m/%Y'), mov.get_tipo_movimiento_display(),
+                     mov.entrada_cantidad, mov.precio_unitario, mov.entrada_costo_total,
+                     mov.salida_cantidad, mov.salida_costo_total, mov.saldo_calculado,
+                     mov.saldo_costo_total, estado, mov.observacion or ''])
+        hoja.cell(hoja.max_row, 11).data_type = 's'
+        for columna in (4, 5, 7, 9):
+            hoja.cell(hoja.max_row, columna).number_format = '"Q"#,##0.00'
+    respuesta = HttpResponse(content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+    respuesta['Content-Disposition'] = f'attachment; filename="kardex_{articulo.pk}.xlsx"'
+    libro.save(respuesta)
+    return respuesta
 
 
 def exportar_kardex_pdf(request, articulo_id):

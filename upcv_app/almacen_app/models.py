@@ -964,3 +964,22 @@ class DetalleSolicitudRequerimiento(models.Model):
         if self.division_articulo_ubicacion_id:
             return f"División {self.division_articulo_ubicacion.division_articulo.division.nombre} · Asignación {self.division_articulo_ubicacion_id}"
         return f'Directo · Asignación {self.asignacion_directa_id}' if self.asignacion_directa_id else 'Directo histórico (sin asignación identificada)'
+
+
+class CierreHistorico675(models.Model):
+    articulo = models.OneToOneField(Articulo, on_delete=models.PROTECT)
+    reversion = models.OneToOneField(ReversionMovimiento, on_delete=models.PROTECT)
+    saldo_anterior = models.DecimalField(max_digits=12, decimal_places=2)
+    importe = models.DecimalField(max_digits=12, decimal_places=2)
+    saldo_posterior = models.DecimalField(max_digits=12, decimal_places=2)
+    documento = models.CharField(max_length=150)
+    justificacion = models.TextField()
+    usuario = models.ForeignKey(User, on_delete=models.PROTECT)
+    huella = models.CharField(max_length=64)
+    fecha = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [models.CheckConstraint(
+            condition=models.Q(saldo_anterior='411.60', importe='-411.60', saldo_posterior='0.00'),
+            name='cierre_historico_675_importes',
+        )]
