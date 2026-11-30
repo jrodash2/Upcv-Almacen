@@ -26,6 +26,9 @@ class Command(BaseCommand):
 
         # Agrupar por numero_factura
         facturas = df.groupby('numero_factura')
+        list(form1h.objects.select_for_update().filter(numero_factura__in=facturas.groups).order_by('pk'))
+        nombres = df['articulo'].dropna().unique() if 'articulo' in df else []
+        list(Articulo.objects.select_for_update().filter(nombre__in=nombres).order_by('pk'))
 
         for numero_factura, grupo in facturas:
             self.stdout.write(f'Procesando factura: {numero_factura}')
@@ -33,6 +36,11 @@ class Command(BaseCommand):
 
             f1h = form1h.objects.filter(numero_factura=numero_factura).first()
 
+            if f1h and f1h.estado != 'borrador':
+                self.stdout.write(self.style.WARNING(
+                    f'Factura {numero_factura} omitida porque ya no es un borrador.'
+                ))
+                continue
             if not f1h:
                 first_row = grupo.iloc[0]
                 proveedor_nombre = first_row.get('proveedor', '') or ''

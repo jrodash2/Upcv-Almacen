@@ -8,6 +8,11 @@ from decimal import Decimal, InvalidOperation
 
 from django.core.exceptions import ValidationError
 from django.db import models, transaction
+from django.utils import timezone
+
+from .valoracion_inventario import (
+    reconstruir, registrar_diferencia, validar_reapertura, valorar_nuevo_movimiento,
+)
 
 from .models import (Articulo, DetalleFacturaDivision, DivisionAlmacen,
                      DivisionArticulo, Kardex, form1h)
@@ -28,8 +33,13 @@ def confirmar_ingreso_form1h(formulario_id, filas, usuario):
     detalles = list(formulario.detalles.select_for_update().order_by('pk'))
     if not detalles:
         raise ValidationError('No puede confirmar un Formulario 1H sin detalles.')
-    list(Articulo.objects.select_for_update().filter(
-        pk__in={d.articulo_id for d in detalles}).order_by('pk'))
+    articulo_ids = sorted({detalle.articulo_id for detalle in detalles})
+    list(Articulo.objects.select_for_update().filter(pk__in=articulo_ids).order_by('pk'))
+    saldos = {}
+    for articulo_id in articulo_ids:
+        _, totales = reconstruir(articulo_id)
+        validar_reapertura(totales)
+        saldos[articulo_id] = totales['saldo_final_unidades']
     por_id = {d.pk: d for d in detalles}
     distribucion = defaultdict(lambda: defaultdict(Decimal))
     for fila in filas:
@@ -52,6 +62,7 @@ def confirmar_ingreso_form1h(formulario_id, filas, usuario):
 
     incrementos = defaultdict(Decimal)
     registros = []
+    ingresos_confirmados = []
     for detalle in detalles:
         cantidades = distribucion.get(detalle.pk, {})
         if not cantidades or sum(cantidades.values(), Decimal('0')) != detalle.cantidad:
@@ -67,6 +78,7 @@ def confirmar_ingreso_form1h(formulario_id, filas, usuario):
                 or ingreso.estado != 'activo' or ingreso.movimiento_revertido_id
                 or ingreso.fuente_asignacion_id or ingreso.fuente_despacho_id):
             raise ValidationError(f'El ingreso Kardex del detalle {detalle.pk} tiene cantidad, artículo o vínculos inconsistentes.')
+        ingresos_confirmados.append(ingreso)
         for division_id, cantidad in cantidades.items():
             registro = DetalleFacturaDivision(detalle_factura=detalle,
                 division=divisiones[division_id], cantidad_asignada=cantidad, creado_por=usuario)
@@ -90,6 +102,14 @@ def confirmar_ingreso_form1h(formulario_id, filas, usuario):
         asignacion.full_clean()
         asignaciones.append(asignacion)
 
+    fecha_confirmacion = timezone.now()
+    for ingreso in ingresos_confirmados:
+        anterior = saldos[ingreso.articulo_id]
+        saldos[ingreso.articulo_id] += ingreso.cantidad
+        Kardex.objects.filter(pk=ingreso.pk).update(
+            valor_movimiento=valorar_nuevo_movimiento(ingreso), fecha_valoracion=fecha_confirmacion,
+            saldo_anterior=anterior, saldo_actual=saldos[ingreso.articulo_id],
+        )
     formulario.estado = 'confirmado'
     formulario.save(update_fields=['estado', 'fecha_actualizacion'])
     for registro in registros:
@@ -99,4 +119,6 @@ def confirmar_ingreso_form1h(formulario_id, filas, usuario):
         # los incrementos respaldados por registros creados aquí. No se expone un
         # save(skip_validation=True) reutilizable por otras rutas.
         models.Model.save(asignacion)
+    for articulo_id in articulo_ids:
+        registrar_diferencia(articulo_id)
     return True

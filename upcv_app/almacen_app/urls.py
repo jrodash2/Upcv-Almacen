@@ -1,3 +1,4 @@
+from . import vistas_valoracion
 from django.urls import path
 from django.contrib.auth import views as auth_views
 from . import views
@@ -88,6 +89,9 @@ urlpatterns = [
     path('almacen/articulos/<int:articulo_id>/asignar-division/', views.asignar_articulo_division, name='asignar_articulo_division'),
     
     # Kardex
+    path('reportes/conciliacion/', vistas_valoracion.conciliaciones, name='conciliaciones'),
+    path('reportes/conciliacion/<int:pk>/', vistas_valoracion.detalle_conciliacion, name='detalle_conciliacion'),
+    path('kardex/<int:articulo_id>/excel/', vistas_valoracion.kardex_excel, name='kardex_excel'),
     path('kardex/<int:articulo_id>/', views.historial_kardex_articulo, name='historial_kardex'),
     path('kardex/<int:articulo_id>/exportar/', views.exportar_kardex_pdf, name='exportar_kardex_pdf'),
 

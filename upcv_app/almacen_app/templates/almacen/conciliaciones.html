@@ -1,0 +1,18 @@
+{% extends 'almacen/base.html' %}
+{% block content %}
+<div class="page-body"><div class="container-fluid">
+  <div class="card"><div class="card-header"><h4>Conciliación de inventario</h4></div>
+    <div class="card-body">
+      <form method="get" class="row g-2 mb-3">
+        {% for campo in filtros %}<div class="col-auto">{{ campo.label_tag }} {{ campo }}{{ campo.errors }}</div>{% endfor %}
+        <div class="col-auto">
+          <button class="btn btn-primary" type="submit">Filtrar</button>
+          <button class="btn btn-outline-primary" name="exportar" value="excel">Excel</button>
+          <button class="btn btn-outline-primary" name="exportar" value="pdf">PDF</button>
+        </div>
+      </form>
+      <div class="table-responsive">{% include 'almacen/tabla_conciliaciones.html' %}</div>
+    </div>
+  </div>
+</div></div>
+{% endblock %}

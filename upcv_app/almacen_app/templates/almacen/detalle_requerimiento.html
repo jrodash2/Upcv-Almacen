@@ -94,7 +94,7 @@
 {% endif %}
 
 <!-- Botón para abrir modal de despachar -->
-{% if puede_despachar_requerimiento and detalles_requerimiento and requerimiento.estado == 'enviado' %}
+{% if puede_despachar_requerimiento and detalles_requerimiento %}
   <button type="button" class="btn btn-outline-warning btn-lg action-btn gestor-btn" data-bs-toggle="modal" data-bs-target="#modalDespachar">
     <i class="fa fa-truck"></i> Despachar Requerimiento
   </button>
@@ -325,7 +325,7 @@
             <h5 class="theme-name mb-0">
               <span>Despachar - </span>Requerimiento # {{ requerimiento.id }}
             </h5>
-            <p>Complete la cantidad que desea despachar para cada artículo.</p>
+            <p>Indique la cantidad total despachada, incluida cualquier entrega previa.</p>
           </div>
 
           <!-- Imagen decorativa -->
@@ -361,7 +361,7 @@
                           <input
                             type="number"
                             name="cantidades[{{ detalle.id }}]"
-                            min="0"
+                            min="{{ detalle.cantidad_despachada }}"
                             max="{{ detalle.cantidad }}"
                             value="{{ detalle.cantidad }}"
                             class="form-control text-center"

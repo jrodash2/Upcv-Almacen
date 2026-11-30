@@ -1,0 +1,19 @@
+{% load cantidad_filters moneda_filters custom_filters %}
+<table class="table">
+  <thead><tr><th>Código</th><th>Artículo</th><th>Existencia</th><th>Valor</th><th>Promedio</th>
+    <th>Diferencia</th><th>Fecha</th><th>Movimiento</th><th>Tipo</th><th>Estado</th>{% if not pdf %}<th>Acción</th>{% endif %}
+  </tr></thead>
+  <tbody>
+    {% for fila in filas %}
+    <tr>
+      <td>{{ fila.articulo.codigo }}</td><td>{{ fila.articulo.nombre }}</td>
+      <td>{{ fila.cantidad|cantidad_formato }}</td><td>{{ fila.valor_calculado|quetzales }}</td>
+      <td>{{ fila.costo_promedio|quetzales }}</td>
+      <td>{% if fila.diferencia != None %}{{ fila.diferencia|quetzales }}{% else %}Por determinar{% endif %}</td>
+      <td>{{ fila.fecha|fecha_corta }}</td><td>{{ fila.movimiento.numero_kardex|default:'—' }}</td>
+      <td>{{ fila.get_tipo_display }}</td><td>{{ fila.get_estado_display }}</td>
+      {% if not pdf %}<td><a href="{% url 'almacen:detalle_conciliacion' fila.pk %}">Ver detalle</a></td>{% endif %}
+    </tr>
+    {% empty %}<tr><td colspan="11">No hay incidencias registradas.</td></tr>{% endfor %}
+  </tbody>
+</table>
