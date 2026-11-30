@@ -158,7 +158,7 @@
                 <tr>
                     <td>{{ fila.nro }}</td>
                     <td>{{ fila.movimiento.fecha|fecha_corta }}</td>
-                    <td>{% if fila.movimiento.es_ajuste %}Ajuste de valoración{% else %}{{ fila.movimiento.get_tipo_movimiento_display }}{% endif %}</td>
+                    <td>{{ fila.movimiento.get_tipo_movimiento_display }}</td>
 
                     <!-- Entradas -->
                     <td>{{ fila.movimiento.entrada_cantidad|cantidad_formato }}</td>
@@ -174,7 +174,7 @@
                     <td>{{ fila.movimiento.saldo_calculado|cantidad_formato }}</td>
                     <td>{{ fila.movimiento.precio_unitario_saldo|quetzales }}</td>
                     <td>{{ fila.movimiento.saldo_costo_total|quetzales }}</td>
-                    <td>{{ fila.movimiento.numero_kardex }} · {{ fila.movimiento.observacion|default:"" }}{% if fila.movimiento.es_ajuste %} · {{ fila.movimiento.importe_ajuste|quetzales }}{% endif %}{% if fila.movimiento.esta_revertido %}<br><strong>Revertido</strong>{% elif fila.movimiento.es_reversion %}<br><strong>Reversión</strong>{% endif %}{% if fila.movimiento.sin_costo %}<br><strong>Revisar costo</strong>{% endif %}</td>
+                    <td>{{ fila.movimiento.observacion }}{% if fila.movimiento.esta_revertido %}<br><strong>Revertido</strong>{% elif fila.movimiento.es_reversion %}<br><strong>Reversión</strong>{% endif %}{% if fila.movimiento.sin_costo %}<br><strong>Revisar costo</strong>{% endif %}</td>
                 </tr>
                 {% endif %}
             {% endfor %}
@@ -187,9 +187,7 @@
 {% endif %}
 {% endfor %}
 
-{% if totales.diferencia %}<p>Diferencia de valoración pendiente de conciliación.</p>{% endif %}
 {% if totales %}
-<p>Ajustes de valoración: {{ totales.total_ajustes|quetzales }}</p>
 <table style="margin-top: 30px; border-collapse: collapse;">
     <tr>
         <td colspan="3" style="text-align: left; font-weight: bold; width: 120px; height: 30px;">Totales</td>

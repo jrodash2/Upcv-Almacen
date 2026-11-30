@@ -35,7 +35,6 @@
           <a href="{% url 'almacen:exportar_kardex_pdf' articulo.id %}" target="_blank" class="btn btn-primary mb-3">
             Ver Kardex PDF
           </a>
-          <a href="{% url 'almacen:kardex_excel' articulo.id %}" class="btn btn-outline-primary mb-3">Excel</a>
         {% else %}
           <p>No hay artículo seleccionado.</p>
         {% endif %}
@@ -53,7 +52,6 @@
                 <th>Costo salida</th>
                 <th>Saldo</th>
                 <th>Costo saldo</th>
-                <th>Costo promedio</th>
                 <th>Estado</th>
                 <th>Observación</th>
               </tr>
@@ -62,7 +60,7 @@
               {% for m in movimientos %}
               <tr>
                 <td>{{ m.fecha|fecha_corta }}</td>
-                <td>{% if m.es_ajuste %}Ajuste de valoración{% else %}{{ m.get_tipo_movimiento_display }}{% endif %}</td>
+                <td>{{ m.get_tipo_movimiento_display }}</td>
                 <td>{{ m.entrada_cantidad|cantidad_formato }}</td>
                 <td>{{ m.precio_unitario|quetzales }}</td>
                 <td>{{ m.entrada_costo_total|quetzales }}</td>
@@ -70,24 +68,22 @@
                 <td>{{ m.salida_costo_total|quetzales }}</td>
                 <td>{{ m.saldo_calculado|cantidad_formato }}</td>
                 <td>{{ m.saldo_costo_total|quetzales }}</td>
-                <td>{{ m.precio_unitario_saldo|quetzales }}</td>
                 <td>{% if m.esta_revertido %}<span class="badge badge-light-warning">Revertido</span>{% elif m.es_reversion %}<span class="badge badge-light-info">Reversión</span>{% elif m.sin_costo %}<span class="badge badge-light-secondary">Revisar costo</span>{% else %}<span class="badge badge-light-success">Activo</span>{% endif %}</td>
-                <td>{{ m.numero_kardex }} · {{ m.observacion|default:"" }}{% if m.es_ajuste %} · {{ m.importe_ajuste|quetzales }}{% endif %}</td>
+                <td>{{ m.observacion }}</td>
               </tr>
               {% empty %}
               <tr>
-                <td colspan="12" class="text-center">No hay movimientos para este artículo.</td>
+                <td colspan="11" class="text-center">No hay movimientos para este artículo.</td>
               </tr>
               {% endfor %}
             </tbody>
           </table>
         </div>
-        {% if totales.diferencia %}<p class="alert alert-warning mt-3">Diferencia de valoración pendiente de conciliación.</p>{% endif %}
         {% if totales %}
         <div class="mt-3 text-end">
           <strong>Entradas:</strong> {{ totales.total_ingresos|cantidad_formato }} / {{ totales.total_costo_ingresos|quetzales }} &nbsp;
           <strong>Salidas:</strong> {{ totales.total_salidas|cantidad_formato }} / {{ totales.total_costo_salidas|quetzales }} &nbsp;
-          <strong>Ajustes:</strong> {{ totales.total_ajustes|quetzales }} &nbsp; <strong>Saldo final:</strong> {{ totales.saldo_final_unidades|cantidad_formato }} / {{ totales.saldo_final_costo|quetzales }}
+          <strong>Saldo final:</strong> {{ totales.saldo_final_unidades|cantidad_formato }} / {{ totales.saldo_final_costo|quetzales }}
         </div>
         {% endif %}
         

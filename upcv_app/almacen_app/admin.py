@@ -100,17 +100,7 @@ class KardexAdmin(admin.ModelAdmin):
     list_display = ('articulo', 'tipo_movimiento', 'cantidad', 'fecha', 'estado', 'observacion')
     search_fields = ('articulo__codigo', 'articulo__nombre')
     list_filter = ('tipo_movimiento', 'estado', 'fecha')
-
-    def has_add_permission(self, request):
-        return False
-
-    def has_change_permission(self, request, obj=None):
-        return False
-
-    def has_delete_permission(self, request, obj=None):
-        return False
-
-
+ 
 admin.site.register(Kardex, KardexAdmin)
 
 
@@ -163,33 +153,12 @@ class DetalleFacturaInline(admin.TabularInline):
     model = DetalleFactura
     extra = 1  # Número de detalles de factura a mostrar como formularios vacíos al principio
 
-    def has_add_permission(self, request, obj=None):
-        return (obj is None or obj.estado == 'borrador') and super().has_add_permission(request, obj)
-
-    def has_change_permission(self, request, obj=None):
-        return (obj is None or obj.estado == 'borrador') and super().has_change_permission(request, obj)
-
-    def has_delete_permission(self, request, obj=None):
-        return (obj is None or obj.estado == 'borrador') and super().has_delete_permission(request, obj)
-
 # Registrar form1h
 class form1hAdmin(admin.ModelAdmin):
     list_display = ('numero_factura', 'proveedor', 'fecha_factura', 'fecha_creacion', 'fecha_actualizacion')
     search_fields = ('numero_factura', 'proveedor__nombre')
     list_filter = ('fecha_creacion', 'fecha_actualizacion', 'proveedor')
-    inlines = [DetalleFacturaInline]
-
-    def get_readonly_fields(self, request, obj=None):
-        return ['estado']
-
-    def has_delete_permission(self, request, obj=None):
-        return (obj is None or obj.estado == 'borrador') and super().has_delete_permission(request, obj)
-
-    def get_actions(self, request):
-        acciones = super().get_actions(request)
-        acciones.pop('delete_selected', None)
-        return acciones
-
+    inlines = [DetalleFacturaInline]  # Agrega los detalles de la factura en el formulario de form1h
 
 admin.site.register(form1h, form1hAdmin)
 

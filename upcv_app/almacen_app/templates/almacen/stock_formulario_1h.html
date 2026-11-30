@@ -1,5 +1,5 @@
 {% extends 'almacen/base.html' %}
-{% load cantidad_filters moneda_filters %}
+{% load cantidad_filters %}
 
 {% load static %}
 {% block content %}
@@ -90,7 +90,7 @@
           <span class="text-muted">S/C</span>
         {% endif %}
       </td>
-      <td><span class="badge badge-light-primary">{{ item.ingresado|cantidad_formato }}</span><small class="d-block text-muted">Existencia física: {{ item.existencia_fisica|cantidad_formato }}</small><small class="d-block">Valor: {{ item.valor_existencias|quetzales }}</small>{% if item.diferencia_valoracion %}<small class="d-block text-danger">Valoración pendiente de conciliación</small>{% endif %}</td>
+      <td><span class="badge badge-light-primary">{{ item.ingresado|cantidad_formato }}</span><small class="d-block text-muted">Existencia física: {{ item.existencia_fisica|cantidad_formato }}</small></td>
       <td>
         <span class="badge badge-light-info">{{ item.comprometido_vigente|cantidad_formato }}</span>
         <small class="d-block">Vigente directo: {{ item.comprometido_directo|cantidad_formato }} | Divisiones: {{ item.comprometido_divisiones|cantidad_formato }}</small>

@@ -91,11 +91,11 @@ class ExportacionCantidadTests(TestCase):
         fila = dict(renglon=243, codigo='FMT', articulo='Artículo', unidad='Unidad',
             saldo_inicial_cantidad=Decimal('1250'), saldo_inicial_monto=Decimal('20'),
             entradas_cantidad=Decimal('1.25'), entradas_monto=Decimal('12.1'),
-            salidas_cantidad=Decimal('1.2345'), salidas_monto=Decimal('2'), ajustes_monto=Decimal('0'),
+            salidas_cantidad=Decimal('1.2345'), salidas_monto=Decimal('2'),
             saldo_final_cantidad=Decimal('1.000125'), saldo_final_monto=Decimal('30.1'), costo_promedio=Decimal('12.1'))
         datos = {'filas': [fila], 'filtros': {'renglon_inicio': 200, 'renglon_fin': 299, 'fecha_inicio': '', 'fecha_fin': ''},
                  'totales': dict(total_entradas_cantidad=Decimal('1.25'), total_entradas_monto=Decimal('12.1'),
-                     total_salidas_cantidad=Decimal('1.2345'), total_salidas_monto=Decimal('2'), total_ajustes_monto=Decimal('0'),
+                     total_salidas_cantidad=Decimal('1.2345'), total_salidas_monto=Decimal('2'),
                      saldo_final_cantidad=Decimal('1.000125'), saldo_final_monto=Decimal('30.1'))}
         with patch('almacen_app.views.generar_datos_libro_mayor', return_value=datos):
             response = self.client.get(reverse('almacen:libro_mayor_excel'))
@@ -104,5 +104,5 @@ class ExportacionCantidadTests(TestCase):
         for cell, value, format_ in [('E8',1250,'#,##0'), ('G8',1.25,'#,##0.##'),
                                       ('I8',1.2345,'#,##0.####'), ('K8',1.000125,'#,##0.######')]:
             self.assertEqual((sheet[cell].value,sheet[cell].data_type,sheet[cell].number_format),(value,'n',format_))
-        for cell in ['F8','H8','J8','L8','M8','N8']:
+        for cell in ['F8','H8','J8','L8','M8']:
             self.assertEqual(sheet[cell].number_format, '"Q"#,##0.00')

@@ -2,7 +2,7 @@ import uuid
 
 from asyncio import open_connection
 from django.core.exceptions import ValidationError
-from django.db import connection, models, transaction
+from django.db import models
 from django.contrib.auth.models import User
 from django.db.models.signals import pre_save
 from django.dispatch import receiver
@@ -184,24 +184,10 @@ class DetalleFactura(models.Model):
             raise ValidationError("Este artículo requiere una fecha de vencimiento.")
         super().clean()
 
-    @transaction.atomic
     def save(self, *args, **kwargs):
-        documento = form1h.objects.select_for_update().get(pk=self.form1h_id)
-        self.form1h = documento
-        editando = not self._state.adding
-        if editando:
-            anterior = DetalleFactura.objects.select_for_update().get(pk=self.pk)
-            if documento.estado != 'borrador' or anterior.form1h_id != documento.pk:
-                raise ValidationError('Solo se pueden editar detalles de un borrador.')
-            list(Articulo.objects.select_for_update().filter(
-                pk__in=(anterior.articulo_id, self.articulo_id)).order_by('pk'))
         self.precio_total = self.precio_unitario * self.cantidad
-        self.full_clean()
+        self.full_clean()  # Asegúrate de ejecutar clean() al guardar
         super().save(*args, **kwargs)
-        if editando:
-            Kardex.objects.filter(fuente_factura=self, estado='activo', tipo_movimiento='INGRESO').update(
-                articulo_id=self.articulo_id, cantidad=self.cantidad, valor_movimiento=self.precio_total,
-            )
 
     def __str__(self):
         stock_total = DetalleFactura.objects.filter(articulo=self.articulo).aggregate(models.Sum('cantidad'))['cantidad__sum'] or 0
@@ -433,7 +419,6 @@ class Kardex(models.Model):
         ('activo', 'Activo'),
         ('revertido', 'Revertido'),
         ('reversion', 'Reversión'),
-        ('borrador_anulado', 'Detalle de borrador eliminado'),
     ]
 
     numero_kardex = models.CharField(max_length=20, unique=True, editable=False, blank=True)  # Nuevo campo
@@ -447,12 +432,9 @@ class Kardex(models.Model):
     
     fuente_factura = models.ForeignKey('DetalleFactura', null=True, blank=True, on_delete=models.SET_NULL)
     fuente_asignacion = models.ForeignKey('AsignacionDetalleFactura', null=True, blank=True, on_delete=models.SET_NULL)
-    fuente_despacho = models.ForeignKey('DetalleRequerimiento', null=True, blank=True, on_delete=models.SET_NULL)
-    despacho_acumulado = models.PositiveIntegerField(null=True, editable=False)
+    # Este es el campo que evita duplicados. Debe ser único para cada despacho.
+    fuente_despacho = models.ForeignKey('DetalleRequerimiento', null=True, blank=True, on_delete=models.SET_NULL, unique=True)
     
-    valor_movimiento = models.DecimalField(max_digits=28, decimal_places=2, null=True, editable=False)
-    fecha_valoracion = models.DateTimeField(null=True, editable=False)
-
     observacion = models.TextField(null=True, blank=True)
     estado = models.CharField(max_length=20, choices=ESTADO_CHOICES, default='activo')
     movimiento_revertido = models.ForeignKey(
@@ -465,50 +447,34 @@ class Kardex(models.Model):
     motivo_reversion = models.TextField(null=True, blank=True)
 
     class Meta:
-        ordering = ['fecha', 'id']
-        constraints = [models.UniqueConstraint(
-            fields=['fuente_despacho', 'despacho_acumulado'], name='kardex_despacho_acumulado_unico')]
+        ordering = ['fecha', 'id']  # Orden cronológico
 
     def __str__(self):
         return f'Kardex #{self.numero_kardex} - {self.tipo_movimiento} {self.cantidad} {self.articulo.nombre} ({self.fecha.date()})'
 
-    @transaction.atomic
     def save(self, *args, **kwargs):
-        if not self._state.adding:
-            return super().save(*args, **kwargs)
+        # Calcular saldo actual
+        ultimo_kardex = Kardex.objects.filter(articulo=self.articulo).order_by('-fecha', '-id').first()
+        self.saldo_anterior = ultimo_kardex.saldo_actual if ultimo_kardex else 0
 
-        from .valoracion_inventario import movimientos_confirmados, registrar_diferencia, valorar_nuevo_movimiento
+        if self.tipo_movimiento == 'INGRESO':
+            self.saldo_actual = self.saldo_anterior + self.cantidad
+        elif self.tipo_movimiento == 'SALIDA':
+            self.saldo_actual = self.saldo_anterior - self.cantidad
 
-        Articulo.objects.select_for_update().get(pk=self.articulo_id)
-        self.valor_movimiento = valorar_nuevo_movimiento(self)
-        saldos = movimientos_confirmados(self.articulo_id).aggregate(
-            ingresos=Sum('cantidad', filter=models.Q(tipo_movimiento__in=['INGRESO', 'ENTRADA'])),
-            salidas=Sum('cantidad', filter=models.Q(tipo_movimiento__in=['SALIDA', 'EGRESO'])),
-        )
-        self.saldo_anterior = (saldos['ingresos'] or 0) - (saldos['salidas'] or 0)
-        if self.saldo_anterior < 0:
-            raise ValidationError('El saldo físico histórico requiere revisión.')
-        self.saldo_actual = self.saldo_anterior + (
-            -self.cantidad if self.tipo_movimiento == 'SALIDA' else self.cantidad
-        )
+        # Generar número de Kardex único si no existe
         if not self.numero_kardex:
-            # Conserva el correlativo global, incluso con escrituras en artículos distintos.
-            if connection.vendor == 'postgresql':
-                with connection.cursor() as cursor:
-                    cursor.execute('SELECT pg_advisory_xact_lock(%s)', [7561201])
-            ultimo_global = Kardex.objects.order_by('-id').first()
-            numero = 0
-            if ultimo_global:
+            ultimo = Kardex.objects.all().order_by('-id').first()
+            ultimo_numero = 0
+            if ultimo and ultimo.numero_kardex:
                 try:
-                    numero = int(ultimo_global.numero_kardex.rsplit('-', 1)[-1])
-                except ValueError:
+                    ultimo_numero = int(ultimo.numero_kardex.split('-')[-1])
+                except:
                     pass
-            self.numero_kardex = f'KDX-{numero + 1:06d}'
+            nuevo_numero = ultimo_numero + 1
+            self.numero_kardex = f'KDX-{nuevo_numero:06d}'
+
         super().save(*args, **kwargs)
-        if self.estado != 'reversion' and (
-            not self.fuente_factura_id or self.fuente_factura.form1h.estado == 'confirmado'
-        ):
-            registrar_diferencia(self.articulo_id)
 
 
 class ReversionMovimiento(models.Model):
@@ -610,7 +576,8 @@ def existencia_general_articulo(articulo):
     # Una reversión de salida sí devuelve unidades físicas (sin reescribirla).
     devoluciones = Kardex.objects.filter(articulo=articulo, tipo_movimiento='INGRESO', estado='reversion').aggregate(total=Sum('cantidad'))['total'] or 0
     salidas = Kardex.objects.filter(articulo=articulo, tipo_movimiento='SALIDA').aggregate(total=Sum('cantidad'))['total'] or 0
-    # Algunos parciales históricos no generaron Kardex. Descontar solo lo no registrado.
+    # Los despachos parciales aún no disparan crear_kardex_salida_despacho.
+    # Contar solo lo no reflejado en Kardex, nunca restar dos veces el despacho.
     from django.db.models import Q
     pendientes_kardex = sum(max(0, d.cantidad_despachada - (d.registrado or 0))
         for d in DetalleRequerimiento.objects.filter(articulo=articulo).annotate(
@@ -894,12 +861,6 @@ class DetalleRequerimiento(models.Model):
         ('despachado', 'Despachado'),
     ], default='pendiente')
 
-    @transaction.atomic
-    def save(self, *args, **kwargs):
-        if self.cantidad_despachada and self.estado in ('parcial', 'despachado'):
-            Articulo.objects.select_for_update().get(pk=self.articulo_id)
-        return super().save(*args, **kwargs)
-
     def __str__(self):
         return f"{self.articulo.nombre} x {self.cantidad}"
 
@@ -1003,71 +964,3 @@ class DetalleSolicitudRequerimiento(models.Model):
         if self.division_articulo_ubicacion_id:
             return f"División {self.division_articulo_ubicacion.division_articulo.division.nombre} · Asignación {self.division_articulo_ubicacion_id}"
         return f'Directo · Asignación {self.asignacion_directa_id}' if self.asignacion_directa_id else 'Directo histórico (sin asignación identificada)'
-
-
-class ConciliacionValoracion(models.Model):
-    TIPOS = [
-        ('residuo', 'Saldo monetario con existencia cero'),
-        ('fisico_negativo', 'Existencia física negativa'),
-        ('valor_negativo', 'Saldo monetario negativo'),
-        ('sin_valor', 'Existencia sin valoración'),
-        ('fisico_distinto', 'Diferencia entre existencia y Kardex'),
-        ('reversion_incompleta', 'Reversión con vínculo o importe inconsistente'),
-        ('costo_documental', 'Costo inconsistente con el documento'),
-    ]
-    ESTADOS = [('detectada', 'Detectada'), ('revision', 'En revisión'),
-               ('conciliada', 'Conciliada'), ('rechazada', 'No procedente')]
-
-    articulo = models.ForeignKey(Articulo, on_delete=models.PROTECT)
-    movimiento = models.ForeignKey(Kardex, null=True, on_delete=models.PROTECT)
-    clave = models.CharField(max_length=100, editable=False)
-    fecha = models.DateTimeField(auto_now_add=True)
-    tipo = models.CharField(max_length=20, choices=TIPOS)
-    cantidad = models.IntegerField()
-    cantidad_kardex = models.IntegerField(null=True, editable=False)
-    metodo = models.CharField(max_length=50, default='Promedio ponderado móvil', editable=False)
-    valor_calculado = models.DecimalField(max_digits=28, decimal_places=2)
-    valor_esperado = models.DecimalField(max_digits=28, decimal_places=2, null=True)
-    costo_promedio = models.DecimalField(max_digits=28, decimal_places=2)
-    estado = models.CharField(max_length=12, choices=ESTADOS, default='detectada')
-
-    class Meta:
-        ordering = ['-fecha', '-pk']
-        constraints = [models.UniqueConstraint(
-            fields=['articulo', 'tipo', 'clave'], name='valoracion_incidencia_unica')]
-
-    @property
-    def diferencia(self):
-        return self.valor_calculado - self.valor_esperado if self.valor_esperado is not None else None
-
-
-class AjusteValoracion(models.Model):
-    conciliacion = models.OneToOneField(ConciliacionValoracion, on_delete=models.PROTECT)
-    anterior = models.DecimalField(max_digits=28, decimal_places=2)
-    importe = models.DecimalField(max_digits=28, decimal_places=2)
-    posterior = models.DecimalField(max_digits=28, decimal_places=2)
-    justificacion = models.TextField()
-    documento = models.CharField(max_length=150)
-    autorizado_por = models.ForeignKey(User, on_delete=models.PROTECT)
-    fecha = models.DateTimeField(auto_now_add=True)
-
-    class Meta:
-        constraints = [models.CheckConstraint(
-            condition=models.Q(posterior=models.F('anterior') + models.F('importe')),
-            name='valoracion_ajuste_cuadra')]
-
-
-class DecisionConciliacion(models.Model):
-    conciliacion = models.ForeignKey(
-        ConciliacionValoracion, on_delete=models.PROTECT, related_name='decisiones',
-    )
-    estado = models.CharField(max_length=12, choices=[
-        ('revision', 'En revisión'), ('rechazada', 'No procedente'),
-    ])
-    usuario = models.ForeignKey(User, on_delete=models.PROTECT)
-    justificacion = models.TextField()
-    documento = models.CharField(max_length=150)
-    fecha = models.DateTimeField(auto_now_add=True)
-
-    class Meta:
-        ordering = ['fecha', 'pk']
