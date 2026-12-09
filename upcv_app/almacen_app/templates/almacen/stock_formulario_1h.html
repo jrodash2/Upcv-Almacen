@@ -52,9 +52,24 @@
         <span>Existencias registradas por artículo, categoría y departamento.</span>
       </div>
       <div class="card-body">
+        <form method="get" class="row align-items-end g-2 mb-3" role="search">
+          <div class="col-md-6">
+            <label for="buscar-stock" class="form-label">Buscar en Stock</label>
+            <input id="buscar-stock" name="q" type="search" class="form-control"
+                   value="{{ busqueda_stock }}" placeholder="Código, artículo, renglón, categoría, departamento o división">
+          </div>
+          <div class="col-auto">
+            <button type="submit" class="btn btn-primary">Buscar</button>
+            {% if busqueda_stock %}
+              <a class="btn btn-outline-secondary" href="{% url 'almacen:ver_stock_formulario_1h' %}">Limpiar</a>
+            {% endif %}
+          </div>
+        </form>
+        {% if form.errors %}
+          <div class="alert alert-danger" role="alert">{{ form.errors }}</div>
+        {% endif %}
         <div class="dt-ext table-responsive custom-scrollbar">
-         <!-- Tabla principal de stock con DataTables global -->
-<table class="display datatables" id="tabla-stock-articulos">
+<table class="display table" id="tabla-stock-articulos">
   <thead>
     <tr>
       <th style="width: 110px;">Código</th>
@@ -146,9 +161,23 @@
     </tr>
 
 
+    {% empty %}
+    <tr><td colspan="10" class="text-center">No se encontraron artículos en Stock.</td></tr>
     {% endfor %}
   </tbody>
 </table>
+        </div>
+        {% if pagina_stock.paginator.count %}
+          <nav aria-label="Páginas de Stock" class="d-flex align-items-center flex-wrap gap-2 mt-3">
+            {% if pagina_stock.has_previous %}
+              <a class="btn btn-outline-primary btn-sm" href="{% querystring pagina=pagina_stock.previous_page_number %}">Anterior</a>
+            {% endif %}
+            <span>Mostrando {{ pagina_stock.start_index }} a {{ pagina_stock.end_index }} de {{ pagina_stock.paginator.count }} artículos</span>
+            {% if pagina_stock.has_next %}
+              <a class="btn btn-outline-primary btn-sm" href="{% querystring pagina=pagina_stock.next_page_number %}">Siguiente</a>
+            {% endif %}
+          </nav>
+        {% endif %}
 
 <!-- Modal para Crear Nueva Asignación -->
 <div class="modal fade" id="asignarModal" tabindex="-1" aria-labelledby="asignarModalLabel" aria-hidden="true">
@@ -160,7 +189,7 @@
           <p class="text-muted">Complete el formulario para asignar este artículo a un departamento.</p>
 
           <!-- Formulario -->
-          <form method="POST" action="{% url 'almacen:crear_asignacion_detalle_articulo' %}" class="row g-3">
+          <form method="POST" action="{% url 'almacen:crear_asignacion_detalle_articulo' %}{% querystring %}" class="row g-3">
             {% csrf_token %}
             <input type="hidden" name="articulo" id="modal-articulo-id">
 
@@ -190,7 +219,6 @@
             </div>
           </form>
 
-        </div>
       </div>
     </div>
   </div>

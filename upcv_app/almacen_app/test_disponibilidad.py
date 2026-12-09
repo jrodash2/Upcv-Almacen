@@ -1,6 +1,7 @@
 from concurrent.futures import ThreadPoolExecutor
 from decimal import Decimal
 from threading import Barrier
+from unittest.mock import patch
 from io import StringIO
 import json
 
@@ -11,12 +12,13 @@ from django.test import Client, TestCase, TransactionTestCase
 from django.urls import reverse
 
 from .disponibilidad import fuentes_departamento
-from .models import (AsignacionDetalleFactura, Departamento, DetalleRequerimiento,
+from .models import (Articulo, AsignacionDetalleFactura, Departamento, DetalleRequerimiento,
     DetalleSolicitudRequerimiento, DivisionAlmacen, DivisionArticulo,
     DivisionArticuloUbicacion, DivisionUbicacion, Requerimiento, SolicitudRequerimiento,
     Serie, form1h, DetalleFactura, Kardex)
 from . import test_solicitud_filas as fixtures
 from .views import construir_resumen_gestor_departamento, construir_stock_list_administrador
+from .valoracion_inventario import reconstruir
 
 
 def preparar(self):
@@ -29,6 +31,35 @@ def preparar(self):
 class FuentesDisponibilidadTests(TestCase):
     setUp = preparar
     post = fixtures.SolicitudFilasTests.post
+
+    def test_stock_valora_solo_la_pagina_y_busca_en_todo_el_catalogo(self):
+        articulos = Articulo.objects.bulk_create([
+            Articulo(codigo=f'PAG-{i:02}', nombre=f'Paginación {i:02}') for i in range(26)
+        ])
+        AsignacionDetalleFactura.objects.bulk_create([
+            AsignacionDetalleFactura(articulo=articulo, destino=self.dept, cantidad_asignada=1)
+            for articulo in articulos
+        ])
+        ruta = reverse('almacen:ver_stock_formulario_1h')
+        with patch('almacen_app.views.valoracion.reconstruir', wraps=reconstruir) as valorar:
+            primera = self.client.get(ruta, {'q': 'PAG-'})
+            self.assertEqual(primera.status_code, 200)
+            self.assertEqual([fila['articulo_id'] for fila in primera.context['stock_list']],
+                             [articulo.pk for articulo in articulos[:25]])
+            self.assertEqual(valorar.call_count, 25)
+            self.assertContains(primera, 'q=PAG-&amp;pagina=2')
+
+            valorar.reset_mock()
+            segunda = self.client.get(ruta, {'q': 'PAG-', 'pagina': 2})
+            self.assertEqual([fila['articulo_id'] for fila in segunda.context['stock_list']],
+                             [articulos[-1].pk])
+            valorar.assert_called_once_with(articulos[-1])
+
+        filtrada = self.client.get(ruta, {'q': 'PAG-25'})
+        self.assertEqual(filtrada.context['pagina_stock'].paginator.count, 1)
+        self.assertEqual(filtrada.context['stock_list'][0]['articulo_id'], articulos[-1].pk)
+        vacia = self.client.get(ruta, {'q': 'sin-coincidencias-123'})
+        self.assertContains(vacia, 'No se encontraron artículos en Stock.')
 
     def division(self, cantidad=4, reservado=0, consumido=0):
         division = DivisionAlmacen.objects.create(nombre='Administración')

@@ -23,6 +23,7 @@ from django.views.generic import ListView
 from django.urls import reverse_lazy
 from django.http import Http404, HttpResponseNotAllowed, JsonResponse
 from django.core.exceptions import ValidationError
+from django.core.paginator import Paginator
 from django.contrib import messages
 from .utils import reservar_lineas
 from .models import LineaLibre, ContadorDetalleFactura, LineaReservada
@@ -30,7 +31,7 @@ from django.views.decorators.http import require_POST
 from django.views.generic import ListView, CreateView, UpdateView, DeleteView
 from .models import Serie
 from django.db import models
-from django.db.models import Sum, Max, F, Value, Count, Q, Case, When, OuterRef, Subquery, IntegerField
+from django.db.models import Sum, Max, F, Value, Count, Q, Case, When, Exists, OuterRef, Subquery, IntegerField
 from django.contrib.auth.decorators import login_required, user_passes_test
 from collections import defaultdict
 from django.shortcuts import get_object_or_404, redirect
@@ -1335,19 +1336,28 @@ def historial_kardex_articulo(request, articulo_id):
     })
 
 
+def articulos_en_stock(busqueda=''):
+    ingresos = DetalleFactura.objects.filter(articulo_id=OuterRef('pk'), form1h__estado='confirmado')
+    directas = AsignacionDetalleFactura.objects.filter(articulo_id=OuterRef('pk'))
+    divisiones = DivisionArticulo.objects.filter(articulo_id=OuterRef('pk'))
+    articulos = Articulo.objects.filter(Exists(ingresos) | Exists(directas) | Exists(divisiones))
+    for termino in busqueda.split():
+        articulos = articulos.filter(
+            Q(codigo__icontains=termino) | Q(nombre__icontains=termino)
+            | Q(renglon_presupuestario__icontains=termino) | Q(categoria__nombre__icontains=termino)
+            | Exists(directas.filter(destino__nombre__icontains=termino))
+            | Exists(divisiones.filter(division__nombre__icontains=termino))
+        )
+    return articulos.select_related('categoria').order_by('nombre', 'pk')
+
+
 @lectura_consumos
-def construir_stock_list_administrador():
-    ingresos = DetalleFactura.objects.filter(
-        form1h__estado='confirmado'
-    ).values(
-        'articulo__id', 'articulo__codigo', 'articulo__nombre',
-        'articulo__categoria__nombre', 'articulo__renglon_presupuestario'
-    ).annotate(total_ingresado=Sum('cantidad'))
-
-    ingreso_dict = {item['articulo__id']: item for item in ingresos}
-    articulo_ids = set(ingreso_dict.keys())
-
-    asignaciones_departamento = AsignacionDetalleFactura.objects.values(
+def construir_stock_list_administrador(articulos=None):
+    articulos = list(articulos_en_stock() if articulos is None else articulos)
+    if not articulos:
+        return []
+    articulo_ids = {articulo.pk for articulo in articulos}
+    asignaciones_departamento = AsignacionDetalleFactura.objects.filter(articulo_id__in=articulo_ids).values(
         'articulo__id', 'destino__nombre'
     ).annotate(total_asignado_dept=Sum('cantidad_asignada'))
     asignaciones_dept_dict = {}
@@ -1355,9 +1365,8 @@ def construir_stock_list_administrador():
         asignaciones_dept_dict.setdefault(asig['articulo__id'], []).append(
             f"{asig['destino__nombre']} ({asig['total_asignado_dept']})"
         )
-        articulo_ids.add(asig['articulo__id'])
 
-    asignaciones_division = DivisionArticulo.objects.select_related('division')
+    asignaciones_division = DivisionArticulo.objects.filter(articulo_id__in=articulo_ids).select_related('division')
     divisiones_dict = {}
     divisiones_historicas_dict = {}
     for div in asignaciones_division:
@@ -1369,9 +1378,10 @@ def construir_stock_list_administrador():
         if vigente > 0:
             divisiones_dict.setdefault(articulo_id, []).append(
                 f"{div.division.nombre} ({cantidad_formato(vigente)})")
-        articulo_ids.add(articulo_id)
 
-    ubicaciones_division = DivisionArticuloUbicacion.objects.filter(activo=True).values(
+    ubicaciones_division = DivisionArticuloUbicacion.objects.filter(
+        activo=True, division_articulo__articulo_id__in=articulo_ids,
+    ).values(
         'division_articulo__articulo__id'
     ).annotate(
         asignado_ubicaciones=Sum('cantidad_asignada'),
@@ -1380,16 +1390,17 @@ def construir_stock_list_administrador():
     for item in ubicaciones_division:
         articulo_id = item['division_articulo__articulo__id']
         asignado_ubicaciones_dict[articulo_id] = item['asignado_ubicaciones'] or Decimal('0')
-        articulo_ids.add(articulo_id)
 
     departamentos_vigentes_dict = {}
     fuentes_directas_por_articulo = defaultdict(list)
-    departamentos_con_asignaciones = Departamento.objects.filter(asignaciondetallefactura__isnull=False).distinct()
+    departamentos_con_asignaciones = Departamento.objects.filter(
+        asignaciondetallefactura__articulo_id__in=articulo_ids,
+    ).distinct()
     for departamento in departamentos_con_asignaciones:
         por_articulo = defaultdict(Decimal)
         for fila in fuentes_departamento(departamento):
-            if fila['origen'] == 'Directo':
-                articulo_id = fila['articulo'].pk
+            articulo_id = fila['articulo'].pk
+            if fila['origen'] == 'Directo' and articulo_id in articulo_ids:
                 fuentes_directas_por_articulo[articulo_id].append(fila)
                 por_articulo[articulo_id] += max(Decimal('0'), fila['cantidad_asignada'] - fila['consumido'])
         for articulo_id, vigente in por_articulo.items():
@@ -1397,25 +1408,9 @@ def construir_stock_list_administrador():
                 departamentos_vigentes_dict.setdefault(articulo_id, []).append(
                     f"{departamento.nombre} ({cantidad_formato(vigente)})")
 
-    articulos = Articulo.objects.select_related('categoria').in_bulk(articulo_ids)
-    faltantes = articulos.keys() - ingreso_dict.keys()
-    if faltantes:
-        for articulo in articulos.values():
-            if articulo.pk not in faltantes:
-                continue
-            ingreso_dict[articulo.id] = {
-                'articulo__id': articulo.id,
-                'articulo__codigo': articulo.codigo,
-                'articulo__nombre': articulo.nombre,
-                'articulo__categoria__nombre': articulo.categoria.nombre if articulo.categoria else None,
-                'articulo__renglon_presupuestario': articulo.renglon_presupuestario,
-                'total_ingresado': 0,
-            }
-
     stock_list = []
-    for articulo_id, item in ingreso_dict.items():
-        total_ingresado = item.get('total_ingresado') or 0
-        articulo = articulos[articulo_id]
+    for articulo in articulos:
+        articulo_id = articulo.pk
         asignado_ubicaciones = asignado_ubicaciones_dict.get(articulo_id, Decimal('0'))
         globales = resumen_global_articulo(
             articulo, fuentes_directas=fuentes_directas_por_articulo.get(articulo_id, ()),
@@ -1433,11 +1428,11 @@ def construir_stock_list_administrador():
         _, valor_stock = valoracion.reconstruir(articulo)
         stock_list.append({
             'articulo_id': articulo_id,
-            'articulo_codigo': item.get('articulo__codigo'),
-            'renglon_presupuestario': item.get('articulo__renglon_presupuestario'),
-            'categoria': item.get('articulo__categoria__nombre'),
-            'articulo': item['articulo__nombre'],
-            'ingresado': total_ingresado,
+            'articulo_codigo': articulo.codigo,
+            'renglon_presupuestario': articulo.renglon_presupuestario,
+            'categoria': articulo.categoria.nombre if articulo.categoria_id else None,
+            'articulo': articulo.nombre,
+            'ingresado': globales['total_ingresado'],
             'valor_existencias': valor_stock['saldo_final_costo'],
             'existencia_fisica': globales['existencia_fisica'],
             'liberado_divisiones': globales['liberado_divisiones'],
@@ -1461,16 +1456,24 @@ def construir_stock_list_administrador():
     return stock_list
 
 
+def renderizar_stock(request, *, form=None):
+    busqueda = request.GET.get('q', '').strip()
+    pagina = Paginator(articulos_en_stock(busqueda), 25).get_page(request.GET.get('pagina'))
+    return render(request, 'almacen/stock_formulario_1h.html', {
+        'stock_list': construir_stock_list_administrador(pagina.object_list),
+        'pagina_stock': pagina,
+        'busqueda_stock': busqueda,
+        'form': form,
+        'departamentos': Departamento.objects.all(),
+        'es_administrador': request.user.is_superuser or request.user.groups.filter(name='Administrador').exists(),
+    })
+
+
 @login_required
 @grupo_requerido('Administrador', 'Almacen')
 def ver_stock_formulario_1h(request):
-    context = {
-        'stock_list': construir_stock_list_administrador(),
-        'departamentos': Departamento.objects.all(),
-        'es_administrador': request.user.is_superuser or request.user.groups.filter(name='Administrador').exists(),
-    }
-    return render(request, 'almacen/stock_formulario_1h.html', context)
-    
+    return renderizar_stock(request)
+
 
 @login_required
 @grupo_requerido('Administrador', 'Almacen')
@@ -1788,88 +1791,17 @@ def crear_asignacion_detalle_articulo(request):
             try:
                 form.save()
                 messages.success(request, "Asignación creada correctamente.")
-                return redirect('almacen:crear_asignacion_detalle_articulo')
+                ruta = reverse('almacen:ver_stock_formulario_1h')
+                consulta = request.GET.urlencode()
+                return redirect(f'{ruta}?{consulta}' if consulta else ruta)
             except Exception as e:
                 messages.error(request, f"Error al asignar: {e}")
     else:
         form = AsignacionDetalleFacturaForm()
 
-    # Calcular stock ingresado
-    ingresos = DetalleFactura.objects.filter(
-        form1h__estado='confirmado'
-    ).values('articulo__id', 'articulo__codigo', 'articulo__nombre', 'articulo__categoria__nombre', 'articulo__renglon_presupuestario').annotate(
-        total_ingresado=Sum('cantidad')
-    )
-
-    ingreso_dict = {item['articulo__id']: item for item in ingresos}
-
-    # Asignaciones totales
-    asignaciones = AsignacionDetalleFactura.objects.values('articulo__id').annotate(
-        total_asignado=Sum('cantidad_asignada')
-    )
-
-    # Asignaciones por departamento
-    asignaciones_departamento = AsignacionDetalleFactura.objects.values(
-        'articulo__id', 'destino__nombre'
-    ).annotate(total_asignado_dept=Sum('cantidad_asignada'))
-
-    asignaciones_dept_dict = {}
-    for asig in asignaciones_departamento:
-        art_id = asig['articulo__id']
-        depto_nombre = asig['destino__nombre']
-        cantidad = asig['total_asignado_dept']
-        if art_id not in asignaciones_dept_dict:
-            asignaciones_dept_dict[art_id] = []
-        asignaciones_dept_dict[art_id].append(f"{depto_nombre} ({cantidad})")
-
-    # Combinar ingresos y asignaciones
-    for item in asignaciones:
-        articulo_id = item['articulo__id']
-        if articulo_id in ingreso_dict:
-            ingreso_dict[articulo_id]['total_asignado'] = item['total_asignado']
-        else:
-            articulo = Articulo.objects.get(id=articulo_id)
-            ingreso_dict[articulo_id] = {
-                'articulo__id': articulo_id,
-                'articulo__codigo': articulo.codigo,
-                'articulo__nombre': articulo.nombre,
-                'articulo__categoria__nombre': articulo.categoria.nombre if articulo.categoria else None,
-                'articulo__renglon_presupuestario': articulo.renglon_presupuestario,
-                'total_ingresado': 0,
-                'total_asignado': item['total_asignado'],
-            }
-
-    # Construir stock_list
-    stock_list = []
-    for item in ingreso_dict.values():
-        total_ingresado = item.get('total_ingresado') or 0
-        total_asignado = item.get('total_asignado') or 0
-        disponible = resumen_global_articulo(Articulo.objects.get(pk=item['articulo__id']))['disponible_para_division']
-        departamentos = ", ".join(asignaciones_dept_dict.get(item['articulo__id'], [])) or "Sin asignar"
-
-        stock_list.append({
-            'articulo_id': item['articulo__id'],
-            'articulo_codigo': item.get('articulo__codigo'),
-            'renglon_presupuestario': item.get('articulo__renglon_presupuestario'),
-            'categoria': item.get('articulo__categoria__nombre'),
-            'articulo': item['articulo__nombre'],
-            'ingresado': total_ingresado,
-            'asignado': total_asignado,
-            'disponible': disponible,
-            'departamentos': departamentos,
-        })
-
-    context = {
-        'form': form,
-        'stock_list': construir_stock_list_administrador(),
-        'departamentos': Departamento.objects.all(),
-        'es_administrador': request.user.is_superuser or request.user.groups.filter(name='Administrador').exists(),
-    }
-
-    return render(request, 'almacen/stock_formulario_1h.html', context)
+    return renderizar_stock(request, form=form)
 
 
-    
 def datos_articulo_asignacion(articulo):
     # Mantener código comercial e identificador interno separados. Los Decimal
     # se serializan con DjangoJSONEncoder, nunca como código JavaScript.
