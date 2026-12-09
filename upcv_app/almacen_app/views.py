@@ -3143,6 +3143,8 @@ def division_update(request, pk):
 @login_required
 @grupo_requerido('Administrador', 'Almacen')
 def division_detail(request, pk):
+    from .models import TransferenciaSeccionDivision
+
     division = get_object_or_404(DivisionAlmacen, pk=pk)
     ubicacion_form = DivisionUbicacionForm(prefix='ubicacion')
     articulo_form = DivisionArticuloForm(prefix='articulo')
@@ -3192,6 +3194,8 @@ def division_detail(request, pk):
         return render(request, 'almacen/divisiones/detail.html', {
             'division': division, 'ubicacion_form': ubicacion_form, 'articulo_form': articulo_form,
             'ubicaciones': ubicaciones, 'articulos_division': articulos, 'es_administrador': es_administrador,
+            'transferencias_recibidas': TransferenciaSeccionDivision.objects.filter(division_destino=division)
+                .select_related('articulo', 'seccion_origen', 'usuario').order_by('-fecha', '-pk'),
             'liberaciones': division.liberaciones.select_related('articulo', 'usuario', 'division', 'asignacion')})
 
 @login_required

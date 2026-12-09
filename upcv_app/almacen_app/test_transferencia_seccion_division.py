@@ -12,8 +12,8 @@ from .disponibilidad import fuentes_departamento, resumen_global_articulo
 from .models import (
     Articulo, AsignacionDetalleFactura, Departamento, DetalleFactura, DetalleRequerimiento,
     DetalleSolicitudRequerimiento, DivisionAlmacen, DivisionArticulo, DivisionArticuloUbicacion, DivisionUbicacion,
-    HistorialTransferencia, Kardex, Requerimiento, SolicitudRequerimiento,
-    TransferenciaSeccionDivision, ValorMovimientoInventario, form1h,
+    HistorialTransferencia, Kardex, LiberacionStockDivision, Requerimiento, SolicitudRequerimiento,
+    TransferenciaSeccionDivision, UsuarioDepartamento, ValorMovimientoInventario, form1h,
 )
 from .transferencia_seccion_division import transferir_seccion_a_division
 from .valoracion_inventario import reconstruir
@@ -190,6 +190,67 @@ class TransferenciaSeccionDivisionTests(TransactionTestCase):
         self.assertEqual(HistorialTransferencia.objects.get().cantidad, 7)
         self.assertEqual(self.fuente()['disponible'], 0)
         self.assertEqual(DivisionArticulo.objects.get().cantidad_asignada, 13)
+
+    def test_detalle_division_muestra_transferencias_y_conserva_liberaciones_previas(self):
+        asignacion, = DivisionArticulo.objects.bulk_create([
+            DivisionArticulo(division=self.division, articulo=self.articulo, cantidad_asignada=200),
+        ])
+        LiberacionStockDivision.objects.create(
+            asignacion=asignacion, division=self.division, articulo=self.articulo, cantidad=200,
+            justificacion='Liberación anterior', usuario=self.usuario, tipo='total',
+            disponible_antes=200, disponible_despues=0,
+        )
+        registro, _ = transferir_seccion_a_division(**self.datos(10))
+        ruta = reverse('almacen:division_detail', args=[self.division.pk])
+        respuesta = self.client.get(ruta)
+        self.assertContains(respuesta, 'Transferencias recibidas de secciones')
+        self.assertContains(respuesta, registro.motivo)
+        self.assertContains(respuesta, 'Liberación anterior')
+        self.assertEqual(list(respuesta.context['transferencias_recibidas']), [registro])
+        fila, = respuesta.context['articulos_division']
+        self.assertEqual((fila.cantidad_asignada, fila.total_liberado, fila.disponible_division), (210, 200, 10))
+
+    def test_gestor_ve_y_puede_distribuir_el_saldo_recibido_en_su_division(self):
+        asignacion, = DivisionArticulo.objects.bulk_create([
+            DivisionArticulo(division=self.division, articulo=self.articulo, cantidad_asignada=200),
+        ])
+        LiberacionStockDivision.objects.create(
+            asignacion=asignacion, division=self.division, articulo=self.articulo,
+            cantidad=200, justificacion='Liberación anterior', usuario=self.usuario,
+            tipo='total', disponible_antes=200, disponible_despues=0,
+        )
+        seccion_destino = Departamento.objects.create(id_departamento='TR-DIV', nombre=self.division.nombre)
+        DivisionUbicacion.objects.create(division=self.division, ubicacion=seccion_destino)
+        gestor = User.objects.create_user(username='gestor-transferencias')
+        gestor.groups.add(Group.objects.get_or_create(name='Gestor')[0])
+        UsuarioDepartamento.objects.create(usuario=gestor, departamento=seccion_destino)
+
+        ruta_entre_departamentos = reverse('almacen:transferir_articulos')
+        self.assertEqual(self.client.post(ruta_entre_departamentos, {
+            'departamento_origen': self.seccion.pk,
+            'departamento_destino': seccion_destino.pk,
+            'articulo': self.articulo.pk, 'cantidad_transferir': 10,
+        }).status_code, 302)
+        self.assertEqual(HistorialTransferencia.objects.get().cantidad, 10)
+        gestor_web = self.client_class()
+        gestor_web.force_login(gestor)
+        ruta = reverse('almacen:mis_divisiones')
+        antes = gestor_web.get(ruta)
+        self.assertEqual(antes.status_code, 200)
+        self.assertEqual(antes.context['articulos'].get().disponible_division, 0)
+
+        origen = AsignacionDetalleFactura.objects.get(articulo=self.articulo, destino=seccion_destino)
+        transferir_seccion_a_division(**self.datos(10, asignacion_id=origen.pk))
+        despues = gestor_web.get(ruta)
+        self.assertEqual(despues.status_code, 200)
+        fila = despues.context['articulos'].get()
+        self.assertEqual((fila.total_liberado, fila.disponible_division), (200, 10))
+        self.assertContains(despues, 'max="10')
+        autoasignar = reverse('almacen:autoasignar_division_articulo', args=[asignacion.pk])
+        self.assertRedirects(gestor_web.post(autoasignar, {'cantidad': 10}), ruta,
+                             fetch_redirect_response=False)
+        ubicacion = DivisionArticuloUbicacion.objects.get(division_articulo=asignacion, ubicacion=seccion_destino)
+        self.assertEqual(ubicacion.cantidad_asignada, 10)
 
     def competir(self, datos):
         if connections['default'].vendor != 'postgresql':
