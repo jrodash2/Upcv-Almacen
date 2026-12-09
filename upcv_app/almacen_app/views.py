@@ -1347,12 +1347,6 @@ def construir_stock_list_administrador():
     ingreso_dict = {item['articulo__id']: item for item in ingresos}
     articulo_ids = set(ingreso_dict.keys())
 
-    asignaciones_directas = AsignacionDetalleFactura.objects.values('articulo__id').annotate(
-        total_asignado=Sum('cantidad_asignada')
-    )
-    asignado_directo_dict = {item['articulo__id']: item['total_asignado'] or 0 for item in asignaciones_directas}
-    articulo_ids.update(asignado_directo_dict.keys())
-
     asignaciones_departamento = AsignacionDetalleFactura.objects.values(
         'articulo__id', 'destino__nombre'
     ).annotate(total_asignado_dept=Sum('cantidad_asignada'))
@@ -1361,14 +1355,13 @@ def construir_stock_list_administrador():
         asignaciones_dept_dict.setdefault(asig['articulo__id'], []).append(
             f"{asig['destino__nombre']} ({asig['total_asignado_dept']})"
         )
+        articulo_ids.add(asig['articulo__id'])
 
-    asignaciones_division = DivisionArticulo.objects.select_related('division', 'articulo')
-    asignado_division_dict = defaultdict(Decimal)
+    asignaciones_division = DivisionArticulo.objects.select_related('division')
     divisiones_dict = {}
     divisiones_historicas_dict = {}
     for div in asignaciones_division:
         articulo_id = div.articulo_id
-        asignado_division_dict[articulo_id] += div.cantidad_asignada
         historico = f"{div.division.nombre} ({cantidad_formato(div.cantidad_asignada)})"
         divisiones_historicas_dict.setdefault(articulo_id, []).append(historico)
         # La asociación histórica se conserva, pero no representa compromiso actual.
@@ -1382,36 +1375,34 @@ def construir_stock_list_administrador():
         'division_articulo__articulo__id'
     ).annotate(
         asignado_ubicaciones=Sum('cantidad_asignada'),
-        reservado=Sum('cantidad_reservada'),
-        consumido=Sum('cantidad_consumida')
     )
     asignado_ubicaciones_dict = defaultdict(Decimal)
-    reservado_dict = defaultdict(Decimal)
-    consumido_dict = defaultdict(Decimal)
     for item in ubicaciones_division:
         articulo_id = item['division_articulo__articulo__id']
         asignado_ubicaciones_dict[articulo_id] = item['asignado_ubicaciones'] or Decimal('0')
-        reservado_dict[articulo_id] = item['reservado'] or Decimal('0')
-        consumido_dict[articulo_id] = item['consumido'] or Decimal('0')
         articulo_ids.add(articulo_id)
 
     departamentos_vigentes_dict = {}
-    for departamento in Departamento.objects.all():
+    fuentes_directas_por_articulo = defaultdict(list)
+    departamentos_con_asignaciones = Departamento.objects.filter(asignaciondetallefactura__isnull=False).distinct()
+    for departamento in departamentos_con_asignaciones:
         por_articulo = defaultdict(Decimal)
         for fila in fuentes_departamento(departamento):
             if fila['origen'] == 'Directo':
                 articulo_id = fila['articulo'].pk
-                reservado_dict[articulo_id] += fila['reservado']
-                consumido_dict[articulo_id] += fila['consumido']
+                fuentes_directas_por_articulo[articulo_id].append(fila)
                 por_articulo[articulo_id] += max(Decimal('0'), fila['cantidad_asignada'] - fila['consumido'])
         for articulo_id, vigente in por_articulo.items():
             if vigente > 0:
                 departamentos_vigentes_dict.setdefault(articulo_id, []).append(
                     f"{departamento.nombre} ({cantidad_formato(vigente)})")
 
-    faltantes = articulo_ids - set(ingreso_dict.keys())
+    articulos = Articulo.objects.select_related('categoria').in_bulk(articulo_ids)
+    faltantes = articulos.keys() - ingreso_dict.keys()
     if faltantes:
-        for articulo in Articulo.objects.filter(id__in=faltantes).select_related('categoria'):
+        for articulo in articulos.values():
+            if articulo.pk not in faltantes:
+                continue
             ingreso_dict[articulo.id] = {
                 'articulo__id': articulo.id,
                 'articulo__codigo': articulo.codigo,
@@ -1424,13 +1415,11 @@ def construir_stock_list_administrador():
     stock_list = []
     for articulo_id, item in ingreso_dict.items():
         total_ingresado = item.get('total_ingresado') or 0
-        asignado_directo = asignado_directo_dict.get(articulo_id, 0)
-        asignado_divisiones = asignado_division_dict.get(articulo_id, Decimal('0'))
+        articulo = articulos[articulo_id]
         asignado_ubicaciones = asignado_ubicaciones_dict.get(articulo_id, Decimal('0'))
-        reservado_total = reservado_dict.get(articulo_id, Decimal('0'))
-        consumido_total = consumido_dict.get(articulo_id, Decimal('0'))
-        asignado_total = asignado_directo + asignado_divisiones
-        globales = resumen_global_articulo(Articulo.objects.get(pk=articulo_id))
+        globales = resumen_global_articulo(
+            articulo, fuentes_directas=fuentes_directas_por_articulo.get(articulo_id, ()),
+        )
         requiere_revision = globales['requiere_revision']
         disponible_general = globales['disponible_para_division']
         asignado_directo = globales['asignado_directo']
@@ -1441,7 +1430,7 @@ def construir_stock_list_administrador():
         departamentos = ", ".join(departamentos_vigentes_dict.get(articulo_id, [])) or "Sin compromiso vigente"
         divisiones = ", ".join(divisiones_dict.get(articulo_id, [])) or "Sin compromiso vigente"
 
-        _, valor_stock = valoracion.reconstruir(Articulo.objects.get(pk=articulo_id))
+        _, valor_stock = valoracion.reconstruir(articulo)
         stock_list.append({
             'articulo_id': articulo_id,
             'articulo_codigo': item.get('articulo__codigo'),
@@ -2194,7 +2183,7 @@ def editar_departamento(request, pk):
 @login_required
 @grupo_requerido('Administrador', 'Almacen')
 def crear_articulo(request):
-    articulos = Articulo.objects.all()  # Obtener todos los artículos
+    articulos = Articulo.objects.select_related('categoria', 'unidad_medida', 'ubicacion')
     form = ArticuloForm(request.POST or None)  # Crear el formulario
     if form.is_valid():
         form.save()  # Guardar el nuevo artículo
@@ -2209,7 +2198,8 @@ def editar_articulo(request, pk):
     if form.is_valid():
         form.save()  # Guardar los cambios en el artículo
         return redirect('almacen:crear_articulo')  # Redirige a la vista de creación (o a donde desees)
-    return render(request, 'almacen/editar_articulo.html', {'form': form, 'articulos': Articulo.objects.all()})
+    articulos = Articulo.objects.select_related('categoria', 'unidad_medida', 'ubicacion')
+    return render(request, 'almacen/editar_articulo.html', {'form': form, 'articulos': articulos})
 
 @login_required
 @grupo_requerido('Administrador', 'Almacen')

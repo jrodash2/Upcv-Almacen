@@ -186,7 +186,7 @@ def liberar_reservas_division(solicitud):
 
 
 @lectura_consumos
-def compromisos_articulo(articulo, propuesta=None):
+def compromisos_articulo(articulo, propuesta=None, *, fuentes_directas=None):
     """Asignación histórica menos consumo, sin volver a restar las reservas.
 
     Las ubicaciones son un desglose del presupuesto de división, no otro
@@ -224,16 +224,20 @@ def compromisos_articulo(articulo, propuesta=None):
         reservado += reserva
         consumido += gasto
     comprometido_divisiones = comprometido
-    deptos = Departamento.objects.filter(asignaciondetallefactura__articulo=articulo).distinct()
-    for depto in deptos:
-        for fila in fuentes_departamento(depto):
-            if fila['origen'] == 'Directo' and fila['articulo'].pk == articulo.pk:
-                comprometido += max(ZERO, fila['cantidad_asignada'] - fila['consumido'])
-                reservado += fila['reservado']
-                consumido += fila['consumido']
-                revision |= fila['requiere_revision']
-                if fila['requiere_revision']:
-                    motivos_revision.append(f'La asignación directa del departamento {depto.nombre} tiene reservas o consumos sin cobertura verificable; requiere revisión.')
+    if fuentes_directas is None:
+        deptos = Departamento.objects.filter(asignaciondetallefactura__articulo=articulo).distinct()
+        fuentes_directas = (
+            fila for depto in deptos for fila in fuentes_departamento(depto)
+            if fila['origen'] == 'Directo' and fila['articulo'].pk == articulo.pk
+        )
+    for fila in fuentes_directas:
+        comprometido += max(ZERO, fila['cantidad_asignada'] - fila['consumido'])
+        reservado += fila['reservado']
+        consumido += fila['consumido']
+        revision |= fila['requiere_revision']
+        if fila['requiere_revision']:
+            depto = fila['departamento']
+            motivos_revision.append(f'La asignación directa del departamento {depto.nombre} tiene reservas o consumos sin cobertura verificable; requiere revisión.')
     return dict(comprometido=comprometido, reservado=reservado,
                 consumido=consumido-compartido, consumo_historico_compartido=compartido, requiere_revision=revision,
                 comprometido_divisiones=comprometido_divisiones,
@@ -242,7 +246,7 @@ def compromisos_articulo(articulo, propuesta=None):
 
 
 @lectura_consumos
-def resumen_global_articulo(articulo):
+def resumen_global_articulo(articulo, *, fuentes_directas=None):
     """Separar el presupuesto sin asignar de la disponibilidad ya asignada."""
     from .models import DetalleFactura, DivisionArticulo, LiberacionStockDivision
     ingresado = Decimal(DetalleFactura.objects.filter(articulo=articulo, form1h__estado='confirmado')
@@ -253,7 +257,7 @@ def resumen_global_articulo(articulo):
     asignado_divisiones = divisiones.aggregate(total=Sum('cantidad_asignada'))['total'] or ZERO
     liberado = LiberacionStockDivision.objects.filter(articulo=articulo).aggregate(total=Sum('cantidad'))['total'] or ZERO
     from .models import existencia_general_articulo
-    compromisos = compromisos_articulo(articulo)
+    compromisos = compromisos_articulo(articulo, fuentes_directas=fuentes_directas)
     fisico = Decimal(existencia_general_articulo(articulo))
     sin_asignar = fisico - compromisos['comprometido']
     motivos_revision = list(compromisos['motivos_revision'])
