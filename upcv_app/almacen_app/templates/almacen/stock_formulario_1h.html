@@ -19,6 +19,12 @@
     white-space: nowrap;
   }
   .acciones-stock .accion-btn svg { width: 13px; height: 13px; }
+  .acciones-stock .accion-btn.accion-btn-transferir {
+    padding: .35rem .375rem;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    text-align: center;
+  }
 </style>
 
 <!-- jQuery y DataTables (igual que en tu ejemplo) -->
@@ -160,9 +166,9 @@
         </a>
         {% endif %}
         {% if item.asignado_directo > 0 %}
-          <a class="btn btn-outline-secondary btn-sm accion-btn"
+          <a class="btn btn-outline-secondary btn-sm accion-btn accion-btn-transferir"
              href="{% url 'almacen:transferir_stock_a_division' item.articulo_id %}{% querystring %}">
-            Transferir a división
+            <span>Transferir a división</span>
           </a>
         {% endif %}
     </div>
