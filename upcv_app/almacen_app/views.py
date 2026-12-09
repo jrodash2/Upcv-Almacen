@@ -1477,6 +1477,53 @@ def ver_stock_formulario_1h(request):
 
 @login_required
 @grupo_requerido('Administrador', 'Almacen')
+def transferir_stock_a_division(request, articulo_id):
+    from .form import TransferirSeccionDivisionForm
+    from .models import TransferenciaSeccionDivision
+    from .transferencia_seccion_division import transferir_seccion_a_division
+
+    articulo = get_object_or_404(Articulo, pk=articulo_id)
+    ruta_stock = reverse('almacen:ver_stock_formulario_1h')
+    consulta = request.GET.urlencode()
+    volver = f'{ruta_stock}?{consulta}' if consulta else ruta_stock
+    form = TransferirSeccionDivisionForm(
+        request.POST if request.method == 'POST' else None, initial={'operacion': uuid.uuid4()},
+    )
+    if form.is_valid():
+        datos = form.cleaned_data
+        try:
+            _, creada = transferir_seccion_a_division(
+                articulo=articulo, asignacion_id=datos['asignacion'], division_id=datos['division'],
+                cantidad=datos['cantidad'], motivo=datos['motivo'], usuario=request.user,
+                operacion=datos['operacion'],
+            )
+        except ValidationError as exc:
+            form.add_error(None, exc)
+        else:
+            messages.success(request, 'Transferencia registrada.' if creada else 'Esta transferencia ya estaba registrada.')
+            return redirect(volver)
+
+    secciones = Departamento.objects.filter(asignaciondetallefactura__articulo_id=articulo.pk).distinct().order_by('nombre', 'pk')
+    origenes = [
+        (fila['asignacion'].pk,
+         f"{seccion.nombre} · Asignación #{fila['asignacion'].pk} · {cantidad_formato(fila['disponible'])} transferibles")
+        for seccion in secciones for fila in fuentes_departamento(seccion)
+        if fila['origen'] == 'Directo' and fila['articulo'].pk == articulo.pk and fila['disponible'] > 0
+    ]
+    divisiones = list(DivisionAlmacen.objects.filter(activa=True).order_by('nombre', 'pk').values_list('pk', 'nombre'))
+    form.fields['asignacion'].widget.choices = [('', 'Seleccione una asignación')] + origenes
+    form.fields['division'].widget.choices = [('', 'Seleccione una división')] + divisiones
+    historial = TransferenciaSeccionDivision.objects.filter(articulo=articulo).select_related(
+        'seccion_origen', 'division_destino', 'usuario',
+    ).order_by('-fecha', '-pk')[:10]
+    return render(request, 'almacen/transferir_stock_a_division.html', {
+        'articulo': articulo, 'form': form, 'volver': volver, 'origenes': origenes,
+        'divisiones': divisiones, 'historial': historial,
+    })
+
+
+@login_required
+@grupo_requerido('Administrador', 'Almacen')
 @user_passes_test(lambda u: u.is_superuser or u.groups.filter(name='Administrador').exists())
 def asignar_departamento_usuario(request):
     if request.method == 'POST':

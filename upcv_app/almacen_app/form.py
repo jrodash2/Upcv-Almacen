@@ -876,6 +876,22 @@ class AutoAsignacionDivisionForm(forms.Form):
     )
 
 
+class TransferirSeccionDivisionForm(forms.Form):
+    asignacion = forms.IntegerField(
+        min_value=1, label='Sección y asignación de origen', widget=forms.Select(attrs={'class': 'form-select'}),
+    )
+    division = forms.IntegerField(
+        min_value=1, label='División de destino', widget=forms.Select(attrs={'class': 'form-select'}),
+    )
+    cantidad = forms.IntegerField(
+        min_value=1, max_value=2147483647, widget=forms.NumberInput(attrs={'class': 'form-control'}),
+    )
+    motivo = forms.CharField(
+        max_length=500, widget=forms.Textarea(attrs={'class': 'form-control', 'rows': 3}),
+    )
+    operacion = forms.UUIDField(widget=forms.HiddenInput())
+
+
 class LiberarStockDivisionForm(forms.Form):
     cantidad = forms.DecimalField(max_digits=12, decimal_places=2, min_value=Decimal('0.01'))
     justificacion = forms.CharField(max_length=2000, strip=True)

@@ -52,6 +52,9 @@
         <span>Existencias registradas por artículo, categoría y departamento.</span>
       </div>
       <div class="card-body">
+        {% for message in messages %}
+          <div class="alert {% if message.tags == 'error' %}alert-danger{% else %}alert-{{ message.tags|default:'info' }}{% endif %}" role="status">{{ message }}</div>
+        {% endfor %}
         <form method="get" class="row align-items-end g-2 mb-3" role="search">
           <div class="col-md-6">
             <label for="buscar-stock" class="form-label">Buscar en Stock</label>
@@ -155,6 +158,12 @@
         <a class="btn btn-outline-success btn-sm accion-btn" href="{% url 'almacen:asignar_articulo_division' item.articulo_id %}">
             <i data-feather="layers"></i> División
         </a>
+        {% endif %}
+        {% if item.asignado_directo > 0 %}
+          <a class="btn btn-outline-secondary btn-sm accion-btn"
+             href="{% url 'almacen:transferir_stock_a_division' item.articulo_id %}{% querystring %}">
+            Transferir a división
+          </a>
         {% endif %}
     </div>
 </td>

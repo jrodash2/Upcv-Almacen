@@ -733,6 +733,25 @@ class DivisionArticulo(models.Model):
             return super().save(*args, **kwargs)
 
 
+class TransferenciaSeccionDivision(models.Model):
+    operacion = models.UUIDField(unique=True, editable=False)
+    asignacion_origen = models.ForeignKey(
+        AsignacionDetalleFactura, on_delete=models.PROTECT, related_name='transferencias_a_division',
+    )
+    articulo = models.ForeignKey(Articulo, on_delete=models.PROTECT)
+    seccion_origen = models.ForeignKey(Departamento, on_delete=models.PROTECT)
+    division_destino = models.ForeignKey(DivisionAlmacen, on_delete=models.PROTECT)
+    cantidad = models.PositiveIntegerField()
+    motivo = models.TextField()
+    usuario = models.ForeignKey(User, on_delete=models.PROTECT)
+    fecha = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [models.CheckConstraint(
+            condition=models.Q(cantidad__gt=0), name='transferencia_seccion_division_positiva',
+        )]
+
+
 class LiberacionStockDivision(models.Model):
     """Bitácora administrativa: no modifica ingresos, asignaciones ni Kardex."""
     operacion = models.UUIDField(default=uuid.uuid4, unique=True, editable=False)

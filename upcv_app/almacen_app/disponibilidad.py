@@ -31,6 +31,7 @@ def fuentes_departamento(departamento):
     if not departamento:
         return []
     directas = list(AsignacionDetalleFactura.objects.filter(destino=departamento)
+                    .annotate(transferido_a_division=Sum('transferencias_a_division__cantidad'))
                     .select_related('articulo__categoria').order_by('pk'))
     divisiones = list(DivisionArticuloUbicacion.objects.filter(ubicacion=departamento)
                      .select_related('division_articulo__articulo__categoria', 'division_articulo__division')
@@ -91,7 +92,7 @@ def fuentes_departamento(departamento):
     fuentes = []
     for source in directas:
         articulo = source.articulo
-        asignado = Decimal(source.cantidad_asignada)
+        asignado = Decimal(source.cantidad_asignada - (source.transferido_a_division or 0))
         consumido = consumos_exactos[source.pk]
         legado = min(max(ZERO, asignado - consumido), consumo_heredado[articulo.pk])
         consumido += legado

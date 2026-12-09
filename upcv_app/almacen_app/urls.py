@@ -86,6 +86,7 @@ urlpatterns = [
     path('almacen/articulos/<int:articulo_id>/disponibilidad-json/', views.articulo_disponibilidad_json, name='articulo_disponibilidad_json'),
     path('stock-formulario-1h/', views.ver_stock_formulario_1h, name='ver_stock_formulario_1h'),
     path('almacen/articulos/<int:articulo_id>/asignar-division/', views.asignar_articulo_division, name='asignar_articulo_division'),
+    path('stock-formulario-1h/<int:articulo_id>/transferir-a-division/', views.transferir_stock_a_division, name='transferir_stock_a_division'),
     
     # Kardex
     path('kardex/<int:articulo_id>/', views.historial_kardex_articulo, name='historial_kardex'),
