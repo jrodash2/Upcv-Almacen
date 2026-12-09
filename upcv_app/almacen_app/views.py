@@ -1506,7 +1506,8 @@ def transferir_stock_a_division(request, articulo_id):
     secciones = Departamento.objects.filter(asignaciondetallefactura__articulo_id=articulo.pk).distinct().order_by('nombre', 'pk')
     origenes = [
         (fila['asignacion'].pk,
-         f"{seccion.nombre} · Asignación #{fila['asignacion'].pk} · {cantidad_formato(fila['disponible'])} transferibles")
+         f"{seccion.nombre} ({seccion.id_departamento}) · Asignación #{fila['asignacion'].pk} · "
+         f"{cantidad_formato(fila['disponible'])} transferibles")
         for seccion in secciones for fila in fuentes_departamento(seccion)
         if fila['origen'] == 'Directo' and fila['articulo'].pk == articulo.pk and fila['disponible'] > 0
     ]

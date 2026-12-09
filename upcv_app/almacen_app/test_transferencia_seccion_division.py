@@ -158,6 +158,25 @@ class TransferenciaSeccionDivisionTests(TransactionTestCase):
         conflicto = self.client.post(self.url + consulta, {**datos, 'motivo': 'Otro motivo'})
         self.assertContains(conflicto, 'El identificador ya corresponde a otra transferencia.')
 
+    def test_selector_refleja_renombres_del_departamento_y_de_la_division(self):
+        Departamento.objects.filter(pk=self.seccion.pk).update(nombre='Administración')
+        DivisionAlmacen.objects.filter(pk=self.division.pk).update(nombre='Administración')
+        editar_seccion = reverse('almacen:editar_departamento', args=[self.seccion.pk])
+        self.assertEqual(self.client.post(editar_seccion, {
+            'id_departamento': self.seccion.id_departamento, 'nombre': 'Sección Administrativa',
+        }).status_code, 302)
+
+        form = self.client.get(self.url).context['form']
+        self.assertIn('Sección Administrativa (TR-S)', dict(form.fields['asignacion'].widget.choices)[self.asignacion.pk])
+        self.assertEqual(dict(form.fields['division'].widget.choices)[self.division.pk], 'Administración')
+
+        editar_division = reverse('almacen:division_update', args=[self.division.pk])
+        self.assertEqual(self.client.post(editar_division, {
+            'nombre': 'División Administrativa', 'activa': 'on',
+        }).status_code, 302)
+        form = self.client.get(self.url).context['form']
+        self.assertEqual(dict(form.fields['division'].widget.choices)[self.division.pk], 'División Administrativa')
+
     def test_transferencia_entre_departamentos_respeta_lo_ya_transferido(self):
         transferir_seccion_a_division(**self.datos(13))
         destino = Departamento.objects.create(id_departamento='TR-D', nombre='Otra sección')

@@ -9,6 +9,10 @@
     <div class="card">
       <div class="card-body">
         <h5>{{ articulo.codigo }} · {{ articulo.nombre }}</h5>
+        <p class="text-muted">
+          La sección de origen usa el nombre de <a href="{% url 'almacen:crear_departamento' %}">Departamentos</a>.
+          El destino usa el nombre de <a href="{% url 'almacen:division_list' %}">Divisiones</a>.
+        </p>
         {{ form.non_field_errors }}
         {% for field in form.hidden_fields %}{{ field.errors }}{% endfor %}
         {% if not origenes %}
