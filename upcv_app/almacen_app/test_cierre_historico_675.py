@@ -1,4 +1,5 @@
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timezone
 from decimal import Decimal
 from io import BytesIO, StringIO
 from threading import Barrier
@@ -6,8 +7,8 @@ from unittest.mock import patch
 
 from django.contrib.auth.models import Group, User
 from django.core.exceptions import ValidationError
-from django.core.management import call_command
-from django.db import connections
+from django.core.management import CommandError, call_command
+from django.db import connection, connections
 from django.test import TransactionTestCase
 from django.urls import reverse
 from openpyxl import load_workbook
@@ -15,8 +16,9 @@ from pypdf import PdfReader
 
 from .cierre_historico_675 import ejecutar, estado_esquema, inspeccionar
 from .models import (
-    Articulo, CierreHistorico675, Departamento, DetalleFactura, DetalleRequerimiento,
-    Kardex, Requerimiento, ReversionMovimiento, ValorMovimientoInventario, form1h,
+    Articulo, CierreHistorico675, CompensacionInventario, Departamento, DetalleFactura,
+    DetalleRequerimiento, Kardex, Requerimiento, ReversionMovimiento, Serie,
+    ValorMovimientoInventario, form1h,
 )
 from .views import _procesar_movimientos_kardex
 
@@ -53,6 +55,7 @@ def preparar_caso():
     inverso = Kardex.objects.create(
         articulo=articulo, tipo_movimiento='SALIDA', cantidad=1200,
         estado='reversion', movimiento_revertido=original,
+        observacion='Reversión original',
     )
     Kardex.objects.filter(pk=original.pk).update(estado='revertido')
     ReversionMovimiento.objects.create(
@@ -63,13 +66,41 @@ def preparar_caso():
     return articulo, usuario
 
 
+def preparar_ingreso_posterior(articulo, *, cantidad=1200, precio='20.80'):
+    fechas = [(10, 30), (11, 4), (11, 4), (11, 13), (11, 26), (11, 30)]
+    for movimiento, (mes, dia) in zip(Kardex.objects.filter(articulo=articulo), fechas, strict=True):
+        Kardex.objects.filter(pk=movimiento.pk).update(
+            fecha=datetime(2026, mes, dia, 15, tzinfo=timezone.utc),
+        )
+    serie = Serie.objects.create(serie='F', numero_inicial=713500, numero_final=713599)
+    factura = form1h.objects.create(
+        numero_factura='FACT-POSTERIOR', serie=serie, numero_serie=713580, estado='confirmado',
+    )
+    # Representar los datos ya registrados en IIS antes de la valoración preventiva.
+    precio = Decimal(precio)
+    detalle, = DetalleFactura.objects.bulk_create([DetalleFactura(
+        form1h=factura, articulo=articulo, cantidad=cantidad,
+        precio_unitario=precio, precio_total=cantidad * precio, renglon=294, id_linea=1,
+    )])
+    movimiento = Kardex.objects.create(
+        articulo=articulo, tipo_movimiento='INGRESO', cantidad=cantidad, fuente_factura=detalle,
+        observacion='Ingreso desde Form 1H F713580',
+    )
+    fecha = datetime(2026, 12, 3, 15, tzinfo=timezone.utc)
+    Kardex.objects.filter(pk=movimiento.pk).update(fecha=fecha)
+    ValorMovimientoInventario.objects.create(movimiento=movimiento, importe=detalle.precio_total,
+                                            fecha_efectiva=fecha)
+    return movimiento
+
+
 class CierreHistorico675Tests(TransactionTestCase):
     def setUp(self):
         self.articulo, self.usuario = preparar_caso()
         self.huella = inspeccionar(self.articulo, estado_esquema()[1])['huella']
 
-    def aplicar(self):
-        return ejecutar(self.usuario, 'ACTA-PRUEBA', 'Cierre monetario aislado', self.huella, True)
+    def aplicar(self, *, conteo_fisico=0):
+        return ejecutar(self.usuario, 'ACTA-PRUEBA', 'Cierre monetario aislado', self.huella, True,
+                        conteo_fisico=conteo_fisico)
 
     def test_simulacion_comando_y_reportes(self):
         out = StringIO()
@@ -124,3 +155,129 @@ class CierreHistorico675Tests(TransactionTestCase):
             tareas = [pool.submit(intento) for _ in range(2)]
             self.assertEqual(sorted(tarea.result(timeout=15) for tarea in tareas), ['creado', 'existente'])
         self.assertEqual(CierreHistorico675.objects.count(), 1)
+
+    def test_ingreso_posterior_simulacion_ejecucion_y_reportes(self):
+        posterior = preparar_ingreso_posterior(self.articulo)
+        original = list(Kardex.objects.values())
+        valores = list(ValorMovimientoInventario.objects.values())
+        reversion = ReversionMovimiento.objects.get()
+        out = StringIO()
+
+        def inspeccionar_solo_lectura(articulo, tablas):
+            with connection.cursor() as cursor:
+                cursor.execute('SHOW transaction_read_only')
+                self.assertEqual(cursor.fetchone(), ('on',))
+            return inspeccionar(articulo, tablas)
+
+        with patch('almacen_app.management.commands.conciliar_historico_675.inspeccionar',
+                   side_effect=inspeccionar_solo_lectura):
+            call_command('conciliar_historico_675', stdout=out)
+        salida = out.getvalue()
+        self.assertIn('Q411.60 − Q411.60 = Q0.00. Unidades antes y después: 0.', salida)
+        self.assertIn('Q25,371.60 − Q411.60 = Q24,960.00. Unidades antes y después: 1,200.', salida)
+        self.assertIn('1H F713580', salida)
+        self.assertFalse(CierreHistorico675.objects.exists())
+        self.assertEqual(list(Kardex.objects.values()), original)
+        self.assertEqual(list(ValorMovimientoInventario.objects.values()), valores)
+
+        huella_anterior = self.huella
+        self.huella = salida.split('Huella de evidencia: ')[1].strip()
+        self.assertNotEqual(self.huella, huella_anterior)
+        with self.assertRaisesMessage(ValidationError, 'debe ser de 1,200 unidades'):
+            self.aplicar()
+        with patch('almacen_app.management.commands.conciliar_historico_675.getpass',
+                   return_value='prueba-aislada'):
+            call_command('conciliar_historico_675', ejecutar=True, usuario=self.usuario.username,
+                         huella=self.huella, documento='ACTA-PRUEBA', justificacion='Cierre histórico',
+                         fisico_verificado=True, conteo_fisico=1200, stdout=out)
+        cierre = self.aplicar(conteo_fisico=1200)['existente']
+        self.assertEqual(CierreHistorico675.objects.count(), 1)
+        self.assertEqual(cierre.reversion_id, reversion.pk)
+        self.assertEqual(cierre.importe, Decimal('-411.60'))
+        self.assertEqual(list(Kardex.objects.values()), original)
+        self.assertEqual(list(ValorMovimientoInventario.objects.values()), valores)
+        reversion.refresh_from_db()
+        self.assertEqual(reversion.justificacion, 'Reversión original')
+
+        self.client.force_login(self.usuario)
+        args = [self.articulo.pk]
+        web = self.client.get(reverse('almacen:historial_kardex', args=args))
+        self.assertContains(web, 'F713580')
+        filas = web.context['movimientos']
+        self.assertEqual(len(filas), 7)
+        self.assertEqual(filas[5].pk, reversion.movimiento_reversion_id)
+        self.assertEqual((filas[5].saldo_calculado, filas[5].saldo_costo_total), (0, 0))
+        self.assertEqual(filas[6].pk, posterior.pk)
+        self.assertEqual((filas[6].saldo_calculado, filas[6].saldo_costo_total), (1200, 24960))
+
+        pdf = self.client.get(reverse('almacen:exportar_kardex_pdf', args=args))
+        paginas = PdfReader(BytesIO(pdf.content)).pages
+        self.assertEqual(len(paginas), 2)
+        primera, segunda = (' '.join(pagina.extract_text().split()) for pagina in paginas)
+        self.assertRegex(primera, r'6 30/11/2026 Salida 0 Q0\.00 Q0\.00 1,200 Q20\.80 '
+                                  r'Q24,960\.0\s?0 0 Q0\.00 Q0\.00 Reversión original')
+        self.assertNotIn('F713580', primera)
+        self.assertRegex(segunda, r'VIENEN\s+0\s+Q0\.00\s+Q0\.00')
+        self.assertRegex(segunda, r'7 03/12/2026 Ingreso 1,200 Q20\.80 Q24,960\.0\s?0 '
+                                  r'0 Q0\.00 Q0\.00 1,200 Q20\.80 Q24,960\.0\s?0 Ingreso desde Form 1H F713580')
+
+        excel = self.client.get(reverse('almacen:exportar_kardex_excel', args=args))
+        hoja = load_workbook(BytesIO(excel.content)).active
+        self.assertEqual((hoja.max_row, hoja.max_column), (8, 11))
+        self.assertEqual((hoja['F7'].value, hoja['G7'].value, hoja['H7'].value, hoja['I7'].value),
+                         (1200, 24960, 0, 0))
+        self.assertEqual((hoja['C8'].value, hoja['D8'].value, hoja['E8'].value,
+                          hoja['H8'].value, hoja['I8'].value), (1200, 20.8, 24960, 1200, 24960))
+
+    def test_cambio_documental_del_ingreso_invalida_huella(self):
+        posterior = preparar_ingreso_posterior(self.articulo)
+        self.huella = inspeccionar(self.articulo, estado_esquema()[1])['huella']
+        form1h.objects.filter(pk=posterior.fuente_factura.form1h_id).update(numero_factura='FACT-CAMBIADA')
+        with self.assertRaisesMessage(ValidationError, 'La evidencia cambió'):
+            self.aplicar(conteo_fisico=1200)
+        self.assertFalse(CierreHistorico675.objects.exists())
+
+    def test_bloquea_salida_posterior_al_ingreso_admitido(self):
+        preparar_ingreso_posterior(self.articulo)
+        self.huella = inspeccionar(self.articulo, estado_esquema()[1])['huella']
+        salida = Kardex.objects.create(articulo=self.articulo, tipo_movimiento='SALIDA', cantidad=1)
+        Kardex.objects.filter(pk=salida.pk).update(fecha=datetime(2026, 12, 4, 15, tzinfo=timezone.utc))
+        with self.assertRaisesMessage(CommandError, 'Hay movimientos posteriores distintos'):
+            call_command('conciliar_historico_675', stdout=StringIO())
+        with self.assertRaisesMessage(ValidationError, 'Hay movimientos posteriores distintos'):
+            self.aplicar(conteo_fisico=1200)
+        self.assertFalse(CierreHistorico675.objects.exists())
+
+    def test_bloquea_ingreso_sin_confirmacion(self):
+        posterior = preparar_ingreso_posterior(self.articulo)
+        form1h.objects.filter(pk=posterior.fuente_factura.form1h_id).update(estado='borrador')
+        with self.assertRaisesMessage(CommandError, 'fuera del Kardex confirmado'):
+            call_command('conciliar_historico_675', stdout=StringIO())
+
+    def test_bloquea_ingreso_sin_vinculo_documental(self):
+        posterior = preparar_ingreso_posterior(self.articulo)
+        Kardex.objects.filter(pk=posterior.pk).update(fuente_factura=None)
+        with self.assertRaisesMessage(CommandError, 'Falta evidencia de un ingreso activo'):
+            call_command('conciliar_historico_675', stdout=StringIO())
+
+    def test_bloquea_cantidad_distinta_en_ingreso_posterior(self):
+        preparar_ingreso_posterior(self.articulo, cantidad=1199)
+        with self.assertRaisesMessage(CommandError, 'F713580 debe acreditar 1,200 unidades'):
+            call_command('conciliar_historico_675', stdout=StringIO())
+
+    def test_bloquea_existencia_actual_distinta_del_kardex(self):
+        posterior = preparar_ingreso_posterior(self.articulo)
+        DetalleFactura.objects.filter(pk=posterior.fuente_factura_id).update(cantidad=1199)
+        with self.assertRaisesMessage(CommandError, 'La existencia actual del sistema no coincide'):
+            call_command('conciliar_historico_675', stdout=StringIO())
+
+    def test_bloquea_compensacion_previa(self):
+        CompensacionInventario.objects.create(
+            reversion=ReversionMovimiento.objects.get(), usuario=self.usuario, motivo='Ajuste previo',
+            saldo_anterior=Decimal('411.60'), importe=Decimal('-411.60'), saldo_posterior=0,
+        )
+        with self.assertRaisesMessage(CommandError, 'Ya existe una compensación'):
+            call_command('conciliar_historico_675', stdout=StringIO())
+        with self.assertRaisesMessage(ValidationError, 'Ya existe una compensación'):
+            self.aplicar()
+        self.assertFalse(CierreHistorico675.objects.exists())

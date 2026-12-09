@@ -18,7 +18,9 @@ class Command(BaseCommand):
         parser.add_argument('--usuario')
         parser.add_argument('--documento')
         parser.add_argument('--justificacion')
-        parser.add_argument('--fisico-verificado', action='store_true')
+        parser.add_argument('--fisico-verificado', action='store_true', help='Confirma el conteo físico actual.')
+        parser.add_argument('--conteo-fisico', type=int, default=0,
+                            help='Unidades contadas actualmente (0 para el caso original).')
 
     def handle(self, **opciones):
         if connection.vendor != 'postgresql':
@@ -35,6 +37,7 @@ class Command(BaseCommand):
                 resultado = ejecutar(
                     usuario, opciones['documento'], opciones['justificacion'],
                     opciones['huella'], opciones['fisico_verificado'],
+                    conteo_fisico=opciones['conteo_fisico'],
                 )
             else:
                 with transaction.atomic():
@@ -61,9 +64,15 @@ class Command(BaseCommand):
                               f'+ (Q{cierre.importe:,.2f}) = Q{cierre.saldo_posterior:,.2f}. '
                               f'Documento {cierre.documento}, usuario #{cierre.usuario_id}, fecha {cierre.fecha}.')
             return
-        self.stdout.write(f"Existencia según sistema: {resultado['fisico']}. Kardex: {resultado['unidades']}. "
-                          f"Saldo monetario: Q{resultado['saldo']:,.2f}.")
+        if 'fisico' in resultado:
+            self.stdout.write(f"Existencia según sistema: {resultado['fisico']:,}. Kardex: {resultado['unidades']:,}. "
+                              f"Saldo monetario: Q{resultado['saldo']:,.2f}.")
         if 'bloqueo' in resultado:
             raise CommandError(resultado['bloqueo'])
-        self.stdout.write(f'Simulación: Q{RESIDUO:,.2f} − Q{RESIDUO:,.2f} = Q0.00. Unidades antes y después: 0.')
+        self.stdout.write(f"Saldo en la reversión: Q{resultado['saldo_reversion']:,.2f} − Q{RESIDUO:,.2f} = Q0.00. "
+                          "Unidades antes y después: 0.")
+        if resultado['documento_posterior']:
+            self.stdout.write(f"Ingreso posterior confirmado: 1H {resultado['documento_posterior']}.")
+        self.stdout.write(f"Saldo actual proyectado: Q{resultado['saldo']:,.2f} − Q{RESIDUO:,.2f} = "
+                          f"Q{resultado['saldo_proyectado']:,.2f}. Unidades antes y después: {resultado['unidades']:,}.")
         self.stdout.write(f"Huella de evidencia: {resultado['huella']}")
