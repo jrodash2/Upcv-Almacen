@@ -224,6 +224,47 @@
   }
   .almacen-ui .sidebar-main-title h6 { color: var(--almacen-text-muted); font-size: .7rem; letter-spacing: .06em; }
   .almacen-ui .sidebar-submenu a { font-size: .8rem; }
+  .almacen-ui #pageWrapper .sidebar-wrapper[data-layout] { background: var(--almacen-surface); }
+  .almacen-ui #pageWrapper .sidebar-wrapper .sidebar-toggle { color: var(--almacen-primary-dark); stroke: currentColor; }
+  .almacen-ui #sidebar-menu .almacen-menu-seccion {
+    margin-block: .65rem .18rem;
+    padding: .55rem 30px .15rem;
+  }
+  .almacen-ui #sidebar-menu .almacen-menu-seccion::before { background: var(--almacen-border); }
+  .almacen-ui #sidebar-menu .almacen-menu-seccion h6 {
+    font-size: .63rem;
+    letter-spacing: .09em;
+    margin: 0;
+    text-transform: uppercase;
+  }
+  .almacen-ui #sidebar-menu .almacen-menu-enlace { color: var(--almacen-text); white-space: normal; }
+  .almacen-ui #sidebar-menu .almacen-menu-enlace > span { color: inherit; text-transform: none; }
+  .almacen-ui #sidebar-menu .almacen-menu-icono {
+    display: inline-block;
+    width: 1.25em;
+    margin-inline-end: .65em;
+    text-align: center;
+    color: var(--almacen-primary-dark);
+  }
+  .almacen-ui #sidebar-menu .sidebar-submenu .almacen-menu-icono { font-size: .83em; }
+  .almacen-ui #sidebar-menu .sidebar-submenu .almacen-menu-enlace {
+    padding-inline-start: 1.9rem !important;
+    padding-inline-end: .6rem;
+  }
+  .almacen-ui #sidebar-menu .sidebar-submenu::before,
+  .almacen-ui #sidebar-menu .sidebar-submenu .almacen-menu-enlace::after { display: none; }
+  .almacen-ui #sidebar-menu .almacen-menu-enlace:is(:hover, :focus-visible, .active, [aria-current='page']) {
+    background-color: var(--almacen-primary-light);
+    color: var(--almacen-primary-dark);
+  }
+  .almacen-ui #sidebar-menu .almacen-menu-enlace .according-menu i { color: inherit; }
+  .almacen-ui #sidebar-menu .almacen-menu-enlace:focus-visible {
+    outline: 2px solid var(--almacen-primary);
+    outline-offset: -2px;
+  }
+  .almacen-ui .horizontal-wrapper #sidebar-menu .almacen-menu-seccion,
+  .almacen-ui .compact-sidebar #sidebar-menu .almacen-menu-seccion,
+  .almacen-ui .sidebar-wrapper.close_icon:not(:hover) #sidebar-menu .almacen-menu-seccion { display: none; }
   .almacen-ui .dropdown-wide { min-width: 220px; padding: .65rem; text-align: center; }
   .almacen-ui .profile-dropdown li a { display: block; padding: .5rem .75rem; margin: .2rem auto; white-space: nowrap; }
   .almacen-ui footer { flex-shrink: 0; background: var(--almacen-surface); border-top: 1px solid var(--almacen-border); color: var(--almacen-text-muted); font-size: .75rem; }

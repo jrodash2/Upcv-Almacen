@@ -1,5 +1,4 @@
-/* Mejoras exclusivamente visuales. No cambia valores, validaciones, eventos,
-   estado disabled, navegación, inicialización de plugins ni peticiones. */
+/* Presentación de formularios y estado visual del menú lateral. */
 (function () {
     'use strict';
     function decorate(root) {
@@ -37,15 +36,53 @@
             });
         });
     }
-    document.addEventListener('DOMContentLoaded', function () {
-        if (!document.body.classList.contains('almacen-ui')) return;
-        decorate(document);
-        document.querySelectorAll('.sidebar-wrapper a[href]').forEach(function (link) {
+    function prepararMenu() {
+        var menu = document.getElementById('sidebar-menu');
+        var pagina = document.getElementById('pageWrapper');
+        if (!menu || !pagina) return;
+        var grupos = menu.querySelectorAll('.sidebar-title[aria-controls]');
+        menu.querySelectorAll('.almacen-menu-enlace[href]:not(.sidebar-title)').forEach(function (link) {
+            link.classList.remove('active'); // Riho también marca coincidencias parciales de URL.
             var target = new URL(link.getAttribute('href'), location.href);
-            if (target.origin === location.origin && target.pathname === location.pathname && !target.hash && link.getAttribute('href') !== '#') {
+            if (target.origin === location.origin && target.pathname === location.pathname && !target.hash) {
                 link.setAttribute('aria-current', 'page');
             }
         });
+        function actualizarExpansion() {
+            var plegable = pagina.matches('.compact-wrapper, .compact-sidebar');
+            grupos.forEach(function (grupo) {
+                var indicador = grupo.querySelector('.according-menu');
+                if (indicador) indicador.setAttribute('aria-hidden', 'true');
+                if (plegable) grupo.setAttribute('aria-expanded', grupo.classList.contains('active'));
+                else grupo.removeAttribute('aria-expanded');
+            });
+        }
+        menu.addEventListener('click', function (event) {
+            if (event.target.closest('.sidebar-title[aria-controls]')) {
+                event.preventDefault();
+                actualizarExpansion();
+            }
+        });
+        window.addEventListener('resize', actualizarExpansion);
+        if (window.jQuery && pagina.matches('.compact-wrapper, .compact-sidebar')) {
+            grupos.forEach(function (grupo) {
+                var panel = document.getElementById(grupo.getAttribute('aria-controls'));
+                var actual = panel.querySelector('[aria-current="page"]') !== null;
+                grupo.classList.toggle('active', actual);
+                window.jQuery(panel).toggle(actual);
+                var flecha = grupo.querySelector('.according-menu i');
+                if (flecha) {
+                    flecha.classList.toggle('fa-angle-down', actual);
+                    flecha.classList.toggle('fa-angle-right', !actual);
+                }
+            });
+        }
+        actualizarExpansion();
+    }
+    document.addEventListener('DOMContentLoaded', function () {
+        if (!document.body.classList.contains('almacen-ui')) return;
+        decorate(document);
+        prepararMenu();
         document.addEventListener('shown.bs.modal', function (event) { decorate(event.target); });
         if (window.jQuery) {
             window.jQuery(document).on('draw.dt', function (event) { decorate(event.target); });

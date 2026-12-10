@@ -1,0 +1,111 @@
+<li class="sidebar-main-title pin-title"><h6>Fijados</h6></li>
+{% if user.is_authenticated %}
+
+  {% if es_administrador or es_almacen or es_departamento or es_gestor %}
+    <li class="sidebar-main-title almacen-menu-seccion"><h6>Operación</h6></li>
+  {% endif %}
+  {% if es_administrador or es_almacen %}
+    {% include 'almacen/menu/enlace.html' with ruta='almacen:dahsboard' icono='home' titulo='Inicio' %}
+    {% include 'almacen/menu/enlace.html' with ruta='almacen:crear_form1h' icono='sign-in' titulo='Formulario 1H' relacionada='almacen:agregar_detalle_factura' %}
+    {% include 'almacen/menu/enlace.html' with ruta='almacen:ver_stock_formulario_1h' icono='archive' titulo='Stock' relacionada='almacen:historial_kardex' relacionada2='almacen:transferir_stock_a_division' %}
+  {% endif %}
+  {% if es_gestor %}
+    {% include 'almacen/menu/enlace.html' with ruta='almacen:crear_solicitud_requerimiento' icono='file-text-o' titulo='Crear solicitud' %}
+    {% include 'almacen/menu/enlace.html' with ruta='almacen:listado_solicitudes_gestor' icono='history' titulo='Historial de solicitudes' relacionada='almacen:detalle_solicitud_requerimiento' %}
+  {% endif %}
+  {% if es_administrador or es_departamento %}
+    {% include 'almacen/menu/enlace.html' with ruta='almacen:bandeja_solicitudes_requerimiento' icono='inbox' titulo='Bandeja de solicitudes' %}
+  {% endif %}
+  {% if es_administrador or es_almacen or es_departamento %}
+    {% include 'almacen/menu/enlace.html' with ruta='almacen:crear_requerimiento' icono='clipboard' titulo='Requerimientos' relacionada='almacen:seguimiento_requerimientos' relacionada2='almacen:detalle_requerimiento' %}
+  {% elif es_gestor %}
+    {% include 'almacen/menu/enlace.html' with ruta='almacen:seguimiento_requerimientos' icono='clipboard' titulo='Requerimientos' relacionada='almacen:detalle_requerimiento' %}
+  {% endif %}
+
+  {% if es_administrador or es_almacen or es_departamento or es_gestor %}
+    <li class="sidebar-main-title almacen-menu-seccion"><h6>Asignaciones</h6></li>
+  {% endif %}
+  {% if es_administrador or es_almacen %}
+    {% include 'almacen/menu/enlace.html' with ruta='almacen:crear_asignacion_detalle' icono='exchange' titulo='Asignar artículos' %}
+    <li class="sidebar-list">
+      <i class="fa fa-thumb-tack" aria-hidden="true"></i>
+      {% include 'almacen/menu/grupo.html' with panel='menu-departamentos' icono='building-o' titulo='Departamentos' %}
+      <ul class="sidebar-submenu" id="menu-departamentos">
+        {% include 'almacen/menu/enlace.html' with submenu=True ruta='almacen:lista_departamentos' icono='list-alt' titulo='Detalle de departamentos' relacionada='almacen:detalle_departamento' %}
+        {% include 'almacen/menu/enlace.html' with submenu=True ruta='almacen:crear_departamento' icono='plus-square-o' titulo='Registro de departamentos' relacionada='almacen:editar_departamento' %}
+        {% if es_administrador %}
+          {% include 'almacen/menu/enlace.html' with submenu=True ruta='almacen:asignar_departamento' icono='user-plus' titulo='Asignar usuarios' %}
+        {% endif %}
+      </ul>
+    </li>
+  {% elif es_departamento or es_gestor %}
+    {% include 'almacen/menu/enlace.html' with ruta='almacen:lista_departamentos' icono='building-o' titulo='Mis departamentos' relacionada='almacen:detalle_departamento' %}
+  {% endif %}
+  {% if es_gestor %}
+    {% include 'almacen/menu/enlace.html' with ruta='almacen:mis_divisiones' icono='sitemap' titulo='Mis divisiones' %}
+    {% include 'almacen/menu/enlace.html' with ruta='almacen:mis_articulos_asignados' icono='cubes' titulo='Mis artículos asignados' %}
+  {% endif %}
+  {% if es_administrador %}
+    <li class="sidebar-list">
+      <i class="fa fa-thumb-tack" aria-hidden="true"></i>
+      {% include 'almacen/menu/grupo.html' with panel='menu-divisiones' icono='sitemap' titulo='Divisiones' %}
+      <ul class="sidebar-submenu" id="menu-divisiones">
+        {% include 'almacen/menu/enlace.html' with submenu=True ruta='almacen:division_list' icono='list-alt' titulo='Listado de divisiones' relacionada='almacen:division_detail' relacionada2='almacen:division_update' %}
+        {% include 'almacen/menu/enlace.html' with submenu=True ruta='almacen:division_control' icono='sliders' titulo='Control general' %}
+      </ul>
+    </li>
+  {% endif %}
+
+  {% if es_administrador or es_almacen or user.is_superuser %}
+    <li class="sidebar-main-title almacen-menu-seccion"><h6>Control y reportes</h6></li>
+    {% if es_administrador %}
+      <li class="sidebar-list">
+        <i class="fa fa-thumb-tack" aria-hidden="true"></i>
+        {% include 'almacen/menu/grupo.html' with panel='menu-reportes' icono='bar-chart' titulo='Reportes' %}
+        <ul class="sidebar-submenu" id="menu-reportes">
+          {% include 'almacen/menu/enlace.html' with submenu=True ruta='almacen:reporte_inventario_general' icono='list-alt' titulo='Reportes de inventario' relacionada='almacen:reporte_inventario' %}
+          {% include 'almacen/menu/enlace.html' with submenu=True ruta='almacen:libro_mayor' icono='book' titulo='Libro Mayor' %}
+        </ul>
+      </li>
+      <li class="sidebar-list">
+        <i class="fa fa-thumb-tack" aria-hidden="true"></i>
+        {% include 'almacen/menu/grupo.html' with panel='menu-reversiones' icono='undo' titulo='Reversiones' %}
+        <ul class="sidebar-submenu" id="menu-reversiones">
+          {% include 'almacen/menu/enlace.html' with submenu=True ruta='almacen:reversiones_movimientos' icono='exchange' titulo='Movimientos' relacionada='almacen:crear_reversion' %}
+          {% include 'almacen/menu/enlace.html' with submenu=True ruta='almacen:reversiones_historial' icono='history' titulo='Historial de reversiones' relacionada='almacen:detalle_reversion' %}
+        </ul>
+      </li>
+    {% else %}
+      {% include 'almacen/menu/enlace.html' with ruta='almacen:reporte_inventario_general' icono='bar-chart' titulo='Reportes de inventario' relacionada='almacen:reporte_inventario' %}
+    {% endif %}
+  {% endif %}
+
+  {% if es_administrador or es_almacen %}
+    <li class="sidebar-main-title almacen-menu-seccion"><h6>Administración</h6></li>
+    <li class="sidebar-list">
+      <i class="fa fa-thumb-tack" aria-hidden="true"></i>
+      {% include 'almacen/menu/grupo.html' with panel='menu-catalogos' icono='folder-open-o' titulo='Catálogos' %}
+      <ul class="sidebar-submenu" id="menu-catalogos">
+        {% include 'almacen/menu/enlace.html' with submenu=True ruta='almacen:crear_articulo' icono='cube' titulo='Artículos' relacionada='almacen:editar_articulo' %}
+        {% include 'almacen/menu/enlace.html' with submenu=True ruta='almacen:crear_categoria' icono='tags' titulo='Categorías' relacionada='almacen:editar_categoria' %}
+        {% include 'almacen/menu/enlace.html' with submenu=True ruta='almacen:crear_unidad' icono='arrows-h' titulo='Unidades de medida' relacionada='almacen:editar_unidad' %}
+        {% include 'almacen/menu/enlace.html' with submenu=True ruta='almacen:crear_proveedor' icono='truck' titulo='Proveedores' relacionada='almacen:editar_proveedor' %}
+      </ul>
+    </li>
+  {% endif %}
+  {% if es_administrador %}
+    <li class="sidebar-list">
+      <i class="fa fa-thumb-tack" aria-hidden="true"></i>
+      {% include 'almacen/menu/grupo.html' with panel='menu-configuracion' icono='cog' titulo='Configuración' %}
+      <ul class="sidebar-submenu" id="menu-configuracion">
+        {% include 'almacen/menu/enlace.html' with submenu=True ruta='almacen:user_create' icono='users' titulo='Usuarios' relacionada='almacen:user_edit' %}
+        {% include 'almacen/menu/enlace.html' with submenu=True ruta='almacen:editar_institucion' icono='university' titulo='Institución' %}
+        {% include 'almacen/menu/enlace.html' with submenu=True ruta='almacen:crear_dependencia' icono='sitemap' titulo='Dependencias' relacionada='almacen:editar_dependencia' %}
+        {% include 'almacen/menu/enlace.html' with submenu=True ruta='almacen:crear_programa' icono='briefcase' titulo='Programas' relacionada='almacen:editar_programa' %}
+        {% include 'almacen/menu/enlace.html' with submenu=True ruta='almacen:crear_ubicacion' icono='map-marker' titulo='Ubicaciones' relacionada='almacen:editar_ubicacion' %}
+        {% include 'almacen/menu/enlace.html' with submenu=True ruta='almacen:lista_series' icono='sort-numeric-asc' titulo='Series 1H' relacionada='almacen:editar_serie' %}
+        {% include 'almacen/menu/enlace.html' with submenu=True ruta='almacen:carga_inicial' icono='upload' titulo='Carga inicial' relacionada='almacen:carga_inicial_historial' %}
+      </ul>
+    </li>
+  {% endif %}
+{% endif %}

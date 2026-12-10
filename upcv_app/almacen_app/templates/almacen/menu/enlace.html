@@ -1,0 +1,9 @@
+{% with actual=request.resolver_match.view_name %}
+<li{% if not submenu %} class="sidebar-list"{% endif %}>
+  {% if not submenu %}<i class="fa fa-thumb-tack" aria-hidden="true"></i>{% endif %}
+  <a class="almacen-menu-enlace{% if not submenu %} sidebar-link{% endif %}"
+     href="{% url ruta %}"{% if actual == ruta or actual == relacionada or actual == relacionada2 %} aria-current="page"{% endif %}>
+    <i class="fa fa-{{ icono }} almacen-menu-icono" aria-hidden="true"></i><span>{{ titulo }}</span>
+  </a>
+</li>
+{% endwith %}
