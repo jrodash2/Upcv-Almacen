@@ -1,4 +1,5 @@
 {% load static %}
+{% static 'assets/images/dashboard/profile2.png' as logo_perfil %}
 <!DOCTYPE html>
 <html lang="es">
   <head>
@@ -142,7 +143,7 @@
         <img src="{{ user.perfil.foto.url }}" alt="Foto de perfil"
              style="width: 100%; height: 100%; object-fit: cover; border-radius: 50%;">
       {% else %}
-        <img src="{% static 'assets/images/dashboard/profile2.png' %}" alt="Sin foto"
+        <img src="{{ logo_perfil }}" alt="Sin foto"
              style="width: 100%; height: 100%; object-fit: cover; border-radius: 50%;">
       {% endif %}
     </div>
@@ -202,12 +203,12 @@
             <div class="back-btn"><i class="fa fa-angle-left"> </i></div>
             <div class="toggle-sidebar"><i class="status_toggle middle sidebar-toggle" data-feather="grid"> </i></div>
           </div>
-          <div class="logo-icon-wrapper"><a href=""><img class="img-fluid" src="{% static 'assets/images/logo/logo-icon.png' %}" alt=""></a></div>
+          <div class="logo-icon-wrapper"><a href=""><img class="img-fluid" src="{{ logo_perfil }}" width="36" height="36" alt="UPCV"></a></div>
           <nav class="sidebar-main" aria-label="Menú principal">
             <div class="left-arrow" id="left-arrow"><i data-feather="arrow-left"></i></div>
             <div id="sidebar-menu">
               <ul class="sidebar-links" id="simple-bar">
-                <li class="back-btn"><a href=""><img class="img-fluid" src="{% static 'assets/images/logo/logo-icon.png' %}" alt=""></a>
+                <li class="back-btn"><a href=""><img class="img-fluid" src="{{ logo_perfil }}" width="36" height="36" alt="UPCV"></a>
                   <div class="mobile-back text-end"> <span>Volver</span><i class="fa fa-angle-right ps-2" aria-hidden="true"></i></div>
                 </li>
                 {% include "almacen/menu/lateral.html" %}
