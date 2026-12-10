@@ -262,6 +262,13 @@
     <li class="sidebar-list"><i class="fa fa-thumb-tack"></i><a class="sidebar-link " href="{% url 'almacen:listado_solicitudes_gestor' %}"><span>Mis Solicitudes</span></a></li>
   {% endif %}
 
+  {% if es_administrador or es_almacen or request.user.is_superuser %}
+    <li class="sidebar-list">
+      <i class="fa fa-thumb-tack"></i>
+      <a class="sidebar-link" href="{% url 'almacen:reporte_inventario_general' %}"><span>Reportes de inventario</span></a>
+    </li>
+  {% endif %}
+
   {# Mostrar "Configuración" solo a Administradores #}
   {% if es_administrador %}
   <li class="sidebar-list"><i class="fa fa-thumb-tack"></i>

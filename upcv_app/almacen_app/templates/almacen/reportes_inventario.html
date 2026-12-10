@@ -1,0 +1,71 @@
+{% extends 'almacen/base.html' %}
+{% block content %}
+<div class="page-body">
+  <div class="container-fluid">
+    <div class="page-title">
+      <h4>Reportes de inventario</h4>
+    </div>
+    <nav class="nav nav-pills flex-wrap gap-2 mb-3" aria-label="Reportes de inventario">
+      {% for clave, nombre in reportes.items %}
+        <a class="nav-link{% if clave == reporte %} active{% endif %}"
+           {% if clave == reporte %}aria-current="page"{% endif %}
+           href="{% url 'almacen:reporte_inventario' clave %}">{{ nombre }}</a>
+      {% endfor %}
+    </nav>
+
+    <div class="card">
+      <div class="card-header pb-0 card-no-border">
+        <h5>{{ titulo }}</h5>
+        <p class="text-muted mb-0">{{ descripcion }}</p>
+      </div>
+      <div class="card-body">
+        {% if form %}
+          <form method="get" class="row align-items-end g-2 mb-3">
+            {% for campo in form %}
+              <div class="col-md-6">
+                <label for="{{ campo.id_for_label }}" class="form-label">{{ campo.label }}</label>
+                {{ campo }}
+                {{ campo.errors }}
+              </div>
+            {% endfor %}
+            <div class="col-auto"><button type="submit" class="btn btn-primary">Consultar</button></div>
+          </form>
+        {% endif %}
+
+        {% if pagina is not None %}
+          <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3">
+            <div>
+              <strong>{{ subtitulo }}</strong>
+              <div class="text-muted">Consulta del {{ fecha|date:"d/m/Y H:i" }}</div>
+            </div>
+            <a class="btn btn-outline-success" href="{% querystring formato='xlsx' pagina=None %}">Descargar Excel</a>
+          </div>
+          <div class="table-responsive">
+            <table class="table table-striped align-middle">
+              <thead><tr>{% for columna in columnas %}<th scope="col">{{ columna }}</th>{% endfor %}</tr></thead>
+              <tbody>
+                {% for fila in filas %}
+                  <tr>{% for valor in fila %}<td>{{ valor }}</td>{% endfor %}</tr>
+                {% empty %}
+                  <tr><td colspan="{{ columnas|length }}">No hay artículos para esta selección.</td></tr>
+                {% endfor %}
+              </tbody>
+            </table>
+          </div>
+          {% if pagina.paginator.count %}
+            <nav class="d-flex align-items-center flex-wrap gap-2 mt-3" aria-label="Páginas del reporte">
+              {% if pagina.has_previous %}
+                <a class="btn btn-outline-primary btn-sm" href="{% querystring pagina=pagina.previous_page_number formato=None %}">Anterior</a>
+              {% endif %}
+              <span>Mostrando {{ pagina.start_index }} a {{ pagina.end_index }} de {{ pagina.paginator.count }} registros</span>
+              {% if pagina.has_next %}
+                <a class="btn btn-outline-primary btn-sm" href="{% querystring pagina=pagina.next_page_number formato=None %}">Siguiente</a>
+              {% endif %}
+            </nav>
+          {% endif %}
+        {% endif %}
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}

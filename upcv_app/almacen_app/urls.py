@@ -1,6 +1,7 @@
 from django.urls import path
 from django.contrib.auth import views as auth_views
 from . import views
+from .reportes_inventario import reporte_inventario
 from .views import libro_ingresos_pdf
 
 app_name = 'almacen'
@@ -142,6 +143,8 @@ urlpatterns = [
     
     path('libro-ingresos/pdf/', libro_ingresos_pdf, name='libro_ingresos_pdf'),
     path('libro-mayor/', views.libro_mayor, name='libro_mayor'),
+    path('reportes/inventario/', reporte_inventario, name='reporte_inventario_general'),
+    path('reportes/inventario/<str:reporte>/', reporte_inventario, name='reporte_inventario'),
     path('libro-mayor/pdf/', views.libro_mayor_pdf, name='libro_mayor_pdf'),
     path('libro-mayor/excel/', views.libro_mayor_excel, name='libro_mayor_excel'),
     path('libro-mayor/articulo/<int:articulo_id>/movimientos/', views.libro_mayor_movimientos, name='libro_mayor_movimientos'),

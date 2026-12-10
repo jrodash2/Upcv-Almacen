@@ -608,19 +608,35 @@ def guardar_perfil_usuario(sender, instance, **kwargs):
         instance.perfil.save()
         
 
-def existencia_general_articulo(articulo):
-    ingresos = DetalleFactura.objects.filter(articulo=articulo, form1h__estado='confirmado').aggregate(total=Sum('cantidad'))['total'] or 0
-    # El ingreso de la señal en borrador no se cuenta de nuevo al confirmar.
-    # Una reversión de salida sí devuelve unidades físicas (sin reescribirla).
-    devoluciones = Kardex.objects.filter(articulo=articulo, tipo_movimiento='INGRESO', estado='reversion').aggregate(total=Sum('cantidad'))['total'] or 0
-    salidas = Kardex.objects.filter(articulo=articulo, tipo_movimiento='SALIDA').aggregate(total=Sum('cantidad'))['total'] or 0
+def existencias_generales_articulos(articulo_ids):
+    saldos = dict.fromkeys(articulo_ids, 0)
+    if not saldos:
+        return saldos
+    # Contar los ingresos confirmados y las devoluciones físicas por reversión.
+    ingresos = DetalleFactura.objects.filter(articulo_id__in=saldos, form1h__estado='confirmado').values(
+        'articulo_id',
+    ).annotate(total=Sum('cantidad'))
+    for fila in ingresos:
+        saldos[fila['articulo_id']] += fila['total']
+    movimientos = Kardex.objects.filter(articulo_id__in=saldos).filter(
+        models.Q(tipo_movimiento='SALIDA') | models.Q(tipo_movimiento='INGRESO', estado='reversion'),
+    ).values('articulo_id', 'tipo_movimiento').annotate(total=Sum('cantidad'))
+    for fila in movimientos:
+        saldos[fila['articulo_id']] += fila['total'] if fila['tipo_movimiento'] == 'INGRESO' else -fila['total']
     # Los despachos parciales aún no disparan crear_kardex_salida_despacho.
     # Contar solo lo no reflejado en Kardex, nunca restar dos veces el despacho.
-    from django.db.models import Q
-    pendientes_kardex = sum(max(0, d.cantidad_despachada - (d.registrado or 0))
-        for d in DetalleRequerimiento.objects.filter(articulo=articulo).annotate(
-            registrado=Sum('kardex__cantidad', filter=Q(kardex__tipo_movimiento='SALIDA'))))
-    return ingresos + devoluciones - salidas - pendientes_kardex
+    despachos = DetalleRequerimiento.objects.filter(
+        articulo_id__in=saldos, cantidad_despachada__gt=0,
+    ).annotate(
+        registrado=Sum('kardex__cantidad', filter=models.Q(kardex__tipo_movimiento='SALIDA')),
+    ).values_list('articulo_id', 'cantidad_despachada', 'registrado')
+    for articulo_id, despachado, registrado in despachos:
+        saldos[articulo_id] -= max(0, despachado - (registrado or 0))
+    return saldos
+
+
+def existencia_general_articulo(articulo):
+    return existencias_generales_articulos([articulo.pk])[articulo.pk]
 
 
 class DivisionAlmacen(models.Model):

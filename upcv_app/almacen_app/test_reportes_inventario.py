@@ -1,0 +1,101 @@
+from io import BytesIO
+
+from django.contrib.auth.models import Group, User
+from django.test import TestCase
+from django.urls import reverse
+from openpyxl import load_workbook
+
+from .models import (
+    Articulo, AsignacionDetalleFactura, Categoria, Departamento, DetalleFactura, DetalleRequerimiento,
+    DetalleSolicitudRequerimiento, DivisionAlmacen, DivisionArticulo, DivisionArticuloUbicacion,
+    DivisionUbicacion, Kardex, Requerimiento, SolicitudRequerimiento, form1h,
+)
+
+
+class ReportesInventarioTests(TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        cls.usuario = User.objects.create_user(username='reportes-almacen')
+        cls.usuario.groups.add(Group.objects.create(name='Almacen'))
+        cls.seccion = Departamento.objects.create(nombre='Administración', id_departamento='REP')
+        cls.division = DivisionAlmacen.objects.create(nombre='DIV-Administración')
+        cls.articulo = Articulo.objects.create(
+            codigo='REP-707', nombre='Cajas', renglon_presupuestario='268',
+            categoria=Categoria.objects.create(nombre='Suministro'),
+        )
+        cls.sin_movimientos = Articulo.objects.create(codigo='=1+1', nombre='Sin movimientos', activo=False)
+        documento = form1h.objects.create(numero_factura='REP', numero_serie=1, estado='confirmado')
+        DetalleFactura.objects.create(
+            form1h=documento, articulo=cls.articulo, cantidad=20, precio_unitario=2, renglon=268, id_linea=1,
+        )
+
+    def setUp(self):
+        self.client.force_login(self.usuario)
+
+    def url(self, reporte):
+        return reverse('almacen:reporte_inventario', args=[reporte])
+
+    def hojas(self, reporte, **filtros):
+        respuesta = self.client.get(self.url(reporte), {'formato': 'xlsx', **filtros})
+        self.assertEqual(respuesta.status_code, 200)
+        self.assertIn(f'inventario-{reporte}', respuesta.headers['Content-Disposition'])
+        return load_workbook(BytesIO(respuesta.content)).active
+
+    def test_inventario_general_exporta_todo_y_respeta_salidas_y_reversiones(self):
+        requerimiento = Requerimiento.objects.create(departamento=self.seccion, creado_por=self.usuario)
+        detalle = DetalleRequerimiento.objects.create(
+            requerimiento=requerimiento, articulo=self.articulo, cantidad=6, cantidad_despachada=4, estado='parcial',
+        )
+        # Caso heredado: dos unidades del despacho aún no figuran en Kardex.
+        Kardex.objects.filter(fuente_despacho=detalle).update(cantidad=2)
+        Kardex.objects.create(articulo=self.articulo, tipo_movimiento='INGRESO', estado='reversion', cantidad=1)
+        Articulo.objects.bulk_create([Articulo(codigo=f'REP-{i:03}', nombre='Otro') for i in range(25)])
+        vista = self.client.get(self.url('general'))
+        self.assertEqual(vista.context['pagina'].paginator.count, 27)
+        self.assertEqual(len(vista.context['filas']), 25)
+        hoja = self.hojas('general', pagina=2)
+        self.assertEqual(hoja.max_row, 32)
+        self.assertEqual((hoja['A6'].value, hoja['A6'].data_type, hoja['H6'].value), ('=1+1', 's', 0))
+        self.assertEqual((hoja['A32'].value, hoja['H32'].value), ('REP-707', 17))
+        self.assertEqual((hoja['I5'].value, hoja['J5'].value), ('Conteo físico', 'Observaciones'))
+        self.assertIsNone(hoja['I32'].value)
+
+    def test_renglon_filtra_consulta_y_descarga_e_incluye_sin_renglon(self):
+        vista = self.client.get(self.url('renglon'), {'renglon': 'codigo:268'})
+        self.assertContains(vista, 'Renglón 268')
+        self.assertEqual(vista.context['pagina'].paginator.count, 1)
+        hoja = self.hojas('renglon', renglon='codigo:268')
+        self.assertEqual((hoja['A6'].value, hoja['D6'].value, hoja.max_row), ('REP-707', '268', 6))
+        sin_renglon = self.hojas('renglon', renglon='sin-renglon')
+        self.assertEqual(sin_renglon['A6'].value, '=1+1')
+        todos = self.hojas('renglon')
+        self.assertEqual(todos.max_row, 7)
+
+    def test_reportes_por_unidad_distinguen_origenes_y_saldos(self):
+        directa = AsignacionDetalleFactura.objects.create(articulo=self.articulo, destino=self.seccion, cantidad_asignada=5)
+        solicitud = SolicitudRequerimiento.objects.create(usuario_solicitante=self.usuario, departamento=self.seccion)
+        DetalleSolicitudRequerimiento.objects.create(
+            solicitud=solicitud, articulo=self.articulo, cantidad=2, asignacion_directa=directa,
+        )
+        DivisionUbicacion.objects.create(division=self.division, ubicacion=self.seccion)
+        asignacion = DivisionArticulo.objects.create(division=self.division, articulo=self.articulo, cantidad_asignada=9)
+        ubicacion = DivisionArticuloUbicacion.objects.create(
+            division_articulo=asignacion, ubicacion=self.seccion, cantidad_asignada=3, cantidad_reservada=1,
+        )
+        hoja = self.hojas('departamento', unidad=self.seccion.pk)
+        filas = {r[6]: r for r in hoja.iter_rows(min_row=6, values_only=True)}
+        self.assertEqual(filas[f'D:{directa.pk}'][7:11], (5, 2, 0, 3))
+        self.assertEqual(filas[f'V:{ubicacion.pk}'][7:11], (3, 1, 0, 2))
+        division = self.hojas('division', unidad=self.division.pk)
+        self.assertEqual(tuple(c.value for c in division[6][5:9]), (9, 1, 0, 6))
+        self.assertContains(self.client.get(self.url('division'), {'unidad': self.division.pk}), 'Sin distribuir a ubicaciones')
+        DivisionArticulo.objects.filter(pk=asignacion.pk).update(activo=False)
+        inactiva = self.hojas('division', unidad=self.division.pk)
+        self.assertEqual(tuple(c.value for c in inactiva[6][5:10]), (9, 1, 0, 0, 'Asignación o división inactiva'))
+
+    def test_descarga_exige_unidad_valida_y_autorizacion(self):
+        self.assertEqual(self.client.get(self.url('division'), {'formato': 'xlsx', 'unidad': '0'}).status_code, 400)
+        self.client.force_login(User.objects.create_user(username='sin-permiso-reportes'))
+        for reporte in ('general', 'renglon', 'departamento', 'division'):
+            respuesta = self.client.get(self.url(reporte), {'formato': 'xlsx'})
+            self.assertRedirects(respuesta, reverse('almacen:acceso_denegado'), fetch_redirect_response=False)
