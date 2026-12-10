@@ -8,6 +8,7 @@ from .categorias_solicitud import filtrar_por_tipos, tipo_categoria
 from .disponibilidad import (fuentes_departamento, totales_departamento, bloquear_departamento, validar_y_reservar, liberar_reservas_division, resumen_global_articulo)
 from datetime import datetime, timezone
 from venv import logger
+from django import forms
 from django.forms import IntegerField
 from django.shortcuts import render, redirect
 from django.contrib.auth import authenticate, login as auth_login, logout
@@ -31,6 +32,7 @@ from django.views.decorators.http import require_POST
 from django.views.generic import ListView, CreateView, UpdateView, DeleteView
 from .models import Serie
 from django.db import models
+from django.db.models.deletion import ProtectedError
 from django.db.models import Sum, Max, F, Value, Count, Q, Case, When, Exists, OuterRef, Subquery, IntegerField
 from django.contrib.auth.decorators import login_required, user_passes_test
 from collections import defaultdict
@@ -642,9 +644,7 @@ def crear_requerimiento(request):
         departamentos_usuario = UsuarioDepartamento.objects.filter(usuario=request.user).values_list('departamento', flat=True)
         filtros = Q(departamento__in=departamentos_usuario)
         if es_departamento:
-            filtros |= Q(creado_por=request.user)
-        if es_gestor:
-            filtros |= Q(solicitudes_origen__usuario_solicitante=request.user)
+            filtros |= Q(creado_por=request.user, solicitudes_origen__isnull=True)
 
         requerimientos = Requerimiento.objects.filter(filtros).distinct().order_by('-fecha_creacion')
 
@@ -771,61 +771,66 @@ def crear_solicitud_requerimiento(request):
     })
 
 
+def permisos_consulta_solicitudes(usuario):
+    grupos = set(usuario.groups.values_list('name', flat=True))
+    if usuario.is_superuser or grupos.intersection(('Administrador', 'Almacen')):
+        return Departamento.objects.all(), True
+    if grupos.intersection(('Gestor', 'Departamento')):
+        return Departamento.objects.filter(usuariodepartamento__usuario=usuario), 'Departamento' in grupos
+    return Departamento.objects.none(), False
+
+
 @login_required
-@grupo_requerido('Gestor')
+@grupo_requerido('Gestor', 'Departamento', 'Administrador', 'Almacen')
 def listado_solicitudes_gestor(request):
-    solicitudes = SolicitudRequerimiento.objects.filter(usuario_solicitante=request.user).order_by('-creado_en')
-    return render(request, 'almacen/listado_solicitudes_gestor.html', {'solicitudes': solicitudes})
+    departamentos, _ = permisos_consulta_solicitudes(request.user)
+    filtro = forms.Form(request.GET if 'departamento' in request.GET else None)
+    filtro.fields['departamento'] = forms.ModelChoiceField(
+        queryset=departamentos.order_by('nombre', 'pk'), required=False,
+        empty_label='Todos los departamentos autorizados',
+        widget=forms.Select(attrs={'class': 'form-select w-auto'}),
+    )
+    if filtro.is_bound:
+        if filtro.is_valid():
+            departamento = filtro.cleaned_data['departamento']
+            if departamento is not None:
+                departamentos = departamentos.filter(pk=departamento.pk)
+        else:
+            departamentos = departamentos.none()
+    solicitudes = SolicitudRequerimiento.objects.filter(departamento__in=departamentos).select_related(
+        'departamento', 'usuario_solicitante', 'requerimiento',
+    ).order_by('-creado_en', '-pk')
+    return render(request, 'almacen/listado_solicitudes_gestor.html', {
+        'solicitudes': solicitudes, 'filtro': filtro,
+        'puede_crear_solicitud': request.user.is_superuser or request.user.groups.filter(name='Gestor').exists(),
+    })
 
 
 @login_required
 @grupo_requerido('Administrador', 'Almacen', 'Departamento')
 def bandeja_solicitudes_requerimiento(request):
-    solicitudes = SolicitudRequerimiento.objects.all().order_by('-creado_en')
-    if request.user.groups.filter(name='Departamento').exists():
-        deptos = UsuarioDepartamento.objects.filter(usuario=request.user).values_list('departamento_id', flat=True)
-        solicitudes = solicitudes.filter(departamento_id__in=deptos)
+    departamentos, _ = permisos_consulta_solicitudes(request.user)
+    solicitudes = SolicitudRequerimiento.objects.filter(departamento__in=departamentos).select_related(
+        'departamento', 'usuario_solicitante', 'requerimiento',
+    ).order_by('-creado_en', '-pk')
     return render(request, 'almacen/bandeja_solicitudes_requerimiento.html', {'solicitudes': solicitudes})
 
 
 @login_required
 def detalle_solicitud_requerimiento(request, solicitud_id):
-    solicitud = get_object_or_404(SolicitudRequerimiento, id=solicitud_id)
-    es_admin = request.user.is_superuser or request.user.groups.filter(name='Administrador').exists()
-    es_almacen = request.user.groups.filter(name='Almacen').exists()
-    es_departamento = request.user.groups.filter(name='Departamento').exists()
-    es_gestor = request.user.groups.filter(name='Gestor').exists()
-    tiene_departamento_asignado = UsuarioDepartamento.objects.filter(
-        usuario=request.user,
-        departamento=solicitud.departamento
-    ).exists()
-
-    if not (es_admin or es_almacen or (es_departamento and tiene_departamento_asignado) or (es_gestor and solicitud.usuario_solicitante == request.user)):
+    solicitud = get_object_or_404(
+        SolicitudRequerimiento.objects.select_related('departamento', 'usuario_solicitante', 'requerimiento'),
+        id=solicitud_id,
+    )
+    departamentos, puede_procesar = permisos_consulta_solicitudes(request.user)
+    if not departamentos.filter(pk=solicitud.departamento_id).exists():
         messages.error(request, "No tiene permiso para consultar esta solicitud.")
         return redirect('almacen:acceso_denegado')
 
     return render(request, 'almacen/detalle_solicitud_requerimiento.html', {
         'solicitud': solicitud,
-        'puede_procesar_solicitud': es_admin or es_almacen or (es_departamento and tiene_departamento_asignado),
+        'puede_procesar_solicitud': puede_procesar,
     })
-
-
-def usuario_puede_ver_solicitud_requerimiento(user, solicitud):
-    es_admin = user.is_superuser or user.groups.filter(name='Administrador').exists()
-    es_almacen = user.groups.filter(name='Almacen').exists()
-    es_departamento = user.groups.filter(name='Departamento').exists()
-    es_gestor = user.groups.filter(name='Gestor').exists()
-    tiene_departamento_asignado = UsuarioDepartamento.objects.filter(
-        usuario=user,
-        departamento=solicitud.departamento
-    ).exists()
-
-    return (
-        es_admin
-        or es_almacen
-        or (es_departamento and tiene_departamento_asignado)
-        or (es_gestor and solicitud.usuario_solicitante_id == user.id)
-    )
 
 
 @login_required
@@ -835,9 +840,10 @@ def solicitud_requerimiento_pdf(request, solicitud_id):
         id=solicitud_id
     )
 
-    if not usuario_puede_ver_solicitud_requerimiento(request.user, solicitud):
+    departamentos, _ = permisos_consulta_solicitudes(request.user)
+    if not departamentos.filter(pk=solicitud.departamento_id).exists():
         messages.error(request, "No tiene permiso para imprimir esta solicitud.")
-        return redirect('almacen:listado_solicitudes_gestor')
+        return redirect('almacen:acceso_denegado')
 
     detalles = list(solicitud.detalles.select_related('articulo', 'articulo__unidad_medida').all())
     min_filas = 10
@@ -984,16 +990,7 @@ def detalle_requerimiento(request, requerimiento_id):
         departamento=requerimiento.departamento
     ).exists()
     solicitud_relacionada = SolicitudRequerimiento.objects.filter(requerimiento=requerimiento).select_related('usuario_solicitante').first()
-    if es_gestor:
-        departamentos_usuario = UsuarioDepartamento.objects.filter(usuario=request.user).values_list('departamento_id', flat=True)
-        gestor_puede_ver = Requerimiento.objects.filter(
-            Q(pk=requerimiento.pk),
-            Q(departamento_id__in=departamentos_usuario) | Q(solicitudes_origen__usuario_solicitante=request.user)
-        ).exists()
-        if not gestor_puede_ver:
-            messages.error(request, "No tiene permiso para ver este requerimiento.")
-            return redirect('almacen:seguimiento_requerimientos')
-    elif not (es_admin or es_almacen or tiene_departamento_asignado):
+    if not (es_admin or es_almacen or tiene_departamento_asignado):
         messages.error(request, "No tiene permiso para realizar esta acción.")
         return redirect('almacen:acceso_denegado')
 
@@ -1551,6 +1548,8 @@ def asignar_departamento_usuario(request):
     }
     return render(request, 'almacen/asignar_departamento.html', context)
 
+@login_required
+@grupo_requerido('Administrador')
 def eliminar_asignacion(request, usuario_id, departamento_id):
     if request.method == 'POST':
         asignacion = get_object_or_404(UsuarioDepartamento, usuario_id=usuario_id, departamento_id=departamento_id)
@@ -1656,6 +1655,7 @@ def detalle_departamento(request, pk):
             .order_by('-fecha_transferencia')
         )
 
+    departamentos_consultables, _ = permisos_consulta_solicitudes(request.user)
     return render(request, 'almacen/detalle_departamento.html', {
         'departamento': departamento,
         'asignaciones_agrupadas': asignaciones_agrupadas,
@@ -1667,6 +1667,7 @@ def detalle_departamento(request, pk):
         'es_administrador': es_admin,
         'departamentos': departamentos,
         'historial_transferencias': historial_transferencias,
+        'puede_ver_historial_solicitudes': departamentos_consultables.filter(pk=departamento.pk).exists(),
     })
 
 
@@ -2523,7 +2524,12 @@ def perfil_edit(request, user_id):
 def user_delete(request, user_id):
     user = get_object_or_404(User, id=user_id)
     if request.method == 'POST':
-        user.delete()
+        try:
+            user.delete()
+        except ProtectedError:
+            return render(request, 'almacen/user_confirm_delete.html', {
+                'user': user, 'eliminacion_protegida': True,
+            }, status=409)
         return redirect('almacen:user_create')  # Redirige a la misma página para mostrar la lista actualizada
     return render(request, 'almacen/user_confirm_delete.html', {'user': user})
 

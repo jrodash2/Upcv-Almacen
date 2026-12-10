@@ -959,8 +959,8 @@ class SolicitudRequerimiento(models.Model):
         ('insumos', 'Insumos'),
     ]
 
-    usuario_solicitante = models.ForeignKey(User, on_delete=models.CASCADE, related_name='solicitudes_requerimiento')
-    departamento = models.ForeignKey(Departamento, on_delete=models.CASCADE)
+    usuario_solicitante = models.ForeignKey(User, on_delete=models.PROTECT, related_name='solicitudes_requerimiento')
+    departamento = models.ForeignKey(Departamento, on_delete=models.PROTECT)
     tipo_solicitud = models.CharField(max_length=20, choices=TIPO_SOLICITUD_CHOICES, default='suministros')
     tipos_solicitud = models.CharField(
         max_length=100,

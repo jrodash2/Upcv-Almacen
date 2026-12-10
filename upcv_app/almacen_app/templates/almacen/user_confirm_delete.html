@@ -30,12 +30,20 @@
               <!-- Puedes agregar un título aquí si lo deseas -->
             </div>
             <div class="card-body">
+              {% if eliminacion_protegida %}
+              <div class="alert alert-warning" role="alert">
+                La cuenta <strong>{{ user.username }}</strong> tiene registros vinculados que deben conservarse.
+                Para retirar su acceso al departamento, quita su asignación de usuario al departamento.
+              </div>
+              <a href="{% url 'almacen:user_create' %}" class="btn btn-secondary">Volver a usuarios</a>
+              {% else %}
               <p>¿Estás seguro de que deseas eliminar al usuario <strong>{{ user.username }}</strong>?</p>
               <form method="POST">
                 {% csrf_token %}
                 <button type="submit" class="btn btn-danger">Eliminar</button>
                 <a href="{% url 'almacen:user_create' %}" class="btn btn-secondary">Cancelar</a>
               </form>
+              {% endif %}
             </div>
           </div>
         </div>

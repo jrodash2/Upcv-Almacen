@@ -259,7 +259,7 @@
     <li class="sidebar-list"><i class="fa fa-thumb-tack"></i><a class="sidebar-link {% if request.resolver_match.url_name == 'mis_divisiones' %}active{% endif %}" href="{% url 'almacen:mis_divisiones' %}"><i ></i><span>Mis Divisiones</span></a></li>
     <li class="sidebar-list"><i class="fa fa-thumb-tack"></i><a class="sidebar-link {% if request.resolver_match.url_name == 'mis_articulos_asignados' %}active{% endif %}" href="{% url 'almacen:mis_articulos_asignados' %}"><i ></i><span>Mis Artículos Asignados</span></a></li>
     <li class="sidebar-list"><i class="fa fa-thumb-tack"></i><a class="sidebar-link " href="{% url 'almacen:crear_solicitud_requerimiento' %}"><span>Crear Solicitud</span></a></li>
-    <li class="sidebar-list"><i class="fa fa-thumb-tack"></i><a class="sidebar-link " href="{% url 'almacen:listado_solicitudes_gestor' %}"><span>Mis Solicitudes</span></a></li>
+    <li class="sidebar-list"><i class="fa fa-thumb-tack"></i><a class="sidebar-link " href="{% url 'almacen:listado_solicitudes_gestor' %}"><span>Historial de solicitudes</span></a></li>
   {% endif %}
 
   {% if es_administrador or es_almacen or request.user.is_superuser %}
