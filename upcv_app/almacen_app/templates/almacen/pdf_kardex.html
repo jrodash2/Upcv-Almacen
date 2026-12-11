@@ -5,7 +5,7 @@
   <meta charset="utf-8">
   <title>Kardex</title>
   <style>
-    @page { size: legal landscape; margin: {{ margen_membrete_cm|unlocalize }}cm 19pt 13pt; @bottom-right { content: "Página " counter(page) " de " counter(pages); font-size: 7pt; } }
+    @page { size: legal landscape; margin: {{ margen_membrete_cm|unlocalize }}cm {{ margen_lateral_pt }}pt {{ margen_inferior_pt }}pt; @bottom-right { content: "Página " counter(page) " de " counter(pages); font-size: 7pt; } }
     body { margin: 0; font: {{ fuente|default:"7pt" }}/1.04 "Segoe UI", Arial, sans-serif; color: #182536; }
     section + section { break-before: page; }
     h1 { margin: 0 0 2pt; font-size: 11pt; }

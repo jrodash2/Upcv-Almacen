@@ -131,7 +131,7 @@ class CierreHistorico675Tests(TransactionTestCase):
         self.assertIn('Q0.00', texto)
         excel = self.client.get(reverse('almacen:exportar_kardex_excel', args=args))
         hoja = load_workbook(BytesIO(excel.content)).active
-        self.assertEqual((hoja.max_row, hoja.max_column, hoja['I7'].value), (8, 15, 0))
+        self.assertEqual((hoja.max_row, hoja.max_column, hoja['I9'].value), (10, 15, 0))
 
     def test_cambio_de_evidencia_bloquea_y_rol_requerido(self):
         otro = User.objects.create_user(username='sin_rol')
@@ -226,12 +226,12 @@ class CierreHistorico675Tests(TransactionTestCase):
 
         excel = self.client.get(reverse('almacen:exportar_kardex_excel', args=args))
         hoja = load_workbook(BytesIO(excel.content)).active
-        self.assertEqual((hoja.max_row, hoja.max_column), (9, 15))
-        self.assertEqual((hoja['F7'].value, hoja['G7'].value, hoja['H7'].value, hoja['I7'].value),
+        self.assertEqual((hoja.max_row, hoja.max_column), (11, 15))
+        self.assertEqual((hoja['F9'].value, hoja['G9'].value, hoja['H9'].value, hoja['I9'].value),
                          (1200, 24960, 0, 0))
-        self.assertEqual(hoja['O7'].value, 'Proveedor de medallas')
-        self.assertEqual((hoja['C8'].value, hoja['D8'].value, hoja['E8'].value,
-                          hoja['H8'].value, hoja['I8'].value), (1200, 20.8, 24960, 1200, 24960))
+        self.assertEqual(hoja['O9'].value, 'Proveedor de medallas')
+        self.assertEqual((hoja['C10'].value, hoja['D10'].value, hoja['E10'].value,
+                          hoja['H10'].value, hoja['I10'].value), (1200, 20.8, 24960, 1200, 24960))
 
     def test_cambio_documental_del_ingreso_invalida_huella(self):
         posterior = preparar_ingreso_posterior(self.articulo)

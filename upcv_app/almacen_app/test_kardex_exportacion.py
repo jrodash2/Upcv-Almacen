@@ -8,15 +8,19 @@ from openpyxl import load_workbook
 from pypdf import PdfReader
 
 from .models import (
-    Articulo, Dependencia, Departamento, DetalleFactura, DetalleRequerimiento, Kardex, Proveedor,
-    Requerimiento, ReversionMovimiento, form1h,
+    Articulo, Categoria, Dependencia, Departamento, DetalleFactura, DetalleRequerimiento, Kardex, Proveedor,
+    Requerimiento, ReversionMovimiento, UnidadDeMedida, form1h,
 )
 
 
 class KardexExportacionTests(TestCase):
     @classmethod
     def setUpTestData(cls):
-        cls.articulo = Articulo.objects.create(codigo='PR-707', nombre='Cajas', renglon_presupuestario='268')
+        cls.articulo = Articulo.objects.create(
+            codigo='PR-707', nombre='Cajas', renglon_presupuestario='268',
+            unidad_medida=UnidadDeMedida.objects.create(nombre='Unidad', simbolo='Unid'),
+            categoria=Categoria.objects.create(nombre='Suministro'),
+        )
         cls.usuario = User.objects.create_user(username='almacen-kardex')
         cls.usuario.groups.add(Group.objects.get_or_create(name='Almacen')[0])
         factura = form1h.objects.create(
@@ -91,19 +95,31 @@ class KardexExportacionTests(TestCase):
         self.assertIn('Totales seleccionados', texto)
         excel = self.client.post(self.ruta('excel'), datos)
         hoja = load_workbook(BytesIO(excel.content)).active
-        self.assertEqual((hoja['L2'].value, hoja['L3'].value), (4, 31))
-        self.assertEqual((hoja['H2'].value, hoja['H3'].value, hoja['I3'].value), (8, 62, 310))
-        self.assertEqual((hoja['M2'].value, hoja['M2'].data_type), ('=1+1', 's'))
-        self.assertEqual(hoja['N2'].value.date(), date(2026, 12, 7))
-        self.assertEqual(hoja['O2'].value, 'Suministros de Oficina de Guatemala, Sociedad Anónima')
-        self.assertEqual((hoja['A4'].value, hoja['C4'].value, hoja['H4'].value), ('Totales seleccionados', 4, 62))
+        self.assertEqual(hoja['A1'].value, 'Kardex · Cajas')
+        self.assertEqual((hoja['L4'].value, hoja['L5'].value), (4, 31))
+        self.assertEqual((hoja['H4'].value, hoja['H5'].value, hoja['I5'].value), (8, 62, 310))
+        self.assertEqual((hoja['M4'].value, hoja['M4'].data_type), ('=1+1', 's'))
+        self.assertEqual(hoja['N4'].value.date(), date(2026, 12, 7))
+        self.assertEqual(hoja['O4'].value, 'Suministros de Oficina de Guatemala, Sociedad Anónima')
+        self.assertEqual((hoja['A6'].value, hoja['C6'].value, hoja['H6'].value), ('Totales seleccionados', 4, 62))
 
     def test_excel_completo_tiene_todas_las_lineas_y_formato_de_impresion(self):
         hoja = load_workbook(BytesIO(self.client.get(self.ruta('excel')).content)).active
-        self.assertEqual((hoja.max_row, hoja['L32'].value, hoja['A33'].value), (33, 31, 'Totales'))
+        self.assertEqual((hoja.max_row, hoja['L34'].value, hoja['A35'].value), (35, 31, 'Totales'))
+        self.assertEqual(hoja['A1'].value, 'Kardex · Cajas')
+        self.assertEqual(hoja['A2'].value,
+                         'Código PR-707 · Renglón 268 · Unidad de medida Unidad (Unid) · Categoría Suministro')
+        self.assertIn('A1:O1', hoja.merged_cells)
+        self.assertIn('A2:O2', hoja.merged_cells)
+        self.assertEqual(hoja.print_title_rows, '$1:$3')
+        self.assertEqual(hoja.freeze_panes, 'C4')
+        self.assertEqual(hoja.auto_filter.ref, 'A3:O34')
         self.assertEqual((hoja.page_setup.paperSize, hoja.page_setup.orientation), (5, 'landscape'))
         self.assertAlmostEqual(hoja.page_margins.top * 2.54, 4.5)
-        self.assertEqual([salto.id for salto in hoja.row_breaks.brk], [31])
+        self.assertAlmostEqual(hoja.page_margins.left * 72, 19)
+        self.assertAlmostEqual(hoja.page_margins.right * 72, 19)
+        self.assertAlmostEqual(hoja.page_margins.bottom * 72, 13)
+        self.assertEqual([salto.id for salto in hoja.row_breaks.brk], [33])
         web = self.client.get(reverse('almacen:historial_kardex', args=[self.articulo.pk]))
         self.assertContains(web, 'Documento de factura')
         self.assertContains(web, 'Proveedor/Dependencia')
@@ -135,7 +151,7 @@ class KardexExportacionTests(TestCase):
         form1h.objects.filter(pk=factura.pk).update(proveedor=None, dependencia=dependencia)
         seleccion = {'lineas': [self.movimientos[0].pk, salida.pk, reversa.pk]}
         hoja = load_workbook(BytesIO(self.client.post(self.ruta('excel'), seleccion).content)).active
-        self.assertEqual([hoja[f'O{i}'].value for i in (2, 3, 4)], ['Unidad de Compras', 'PREVETEN', 'PREVETEN'])
+        self.assertEqual([hoja[f'O{i}'].value for i in (4, 5, 6)], ['Unidad de Compras', 'PREVETEN', 'PREVETEN'])
         pdf = self.client.post(self.ruta('pdf'), seleccion)
         texto = PdfReader(BytesIO(pdf.content)).pages[0].extract_text()
         self.assertRegex(texto, r'Proveedor/Dependencia')

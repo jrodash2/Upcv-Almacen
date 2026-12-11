@@ -5,6 +5,8 @@ from .models import DetalleFactura, ReversionMovimiento
 
 LINEAS_POR_HOJA = 30
 MARGEN_MEMBRETE_CM = 4.5
+MARGEN_LATERAL_PT = 19
+MARGEN_INFERIOR_PT = 13
 CERO = Decimal('0.00')
 
 
