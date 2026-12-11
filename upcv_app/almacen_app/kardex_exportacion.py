@@ -115,11 +115,7 @@ def libro_kardex(articulo, hojas, totales, *, seleccion):
         f'Código {articulo.codigo} · Renglón {articulo.renglon_presupuestario or "—"} · '
         f'Unidad de medida {articulo.unidad_medida or "—"} · Categoría {articulo.categoria or "S/C"}'
     )
-    titulos = [(f'Kardex · {articulo.nombre}', 14, 110), (ficha, 11, 150)]
-    if seleccion:
-        titulos.append(('Selección de líneas. Los saldos conservan el historial completo, incluidas las líneas omitidas.',
-                        8, 150))
-    for texto, fuente, ancho_estimado in titulos:
+    for texto, fuente, ancho_estimado in ((f'Kardex · {articulo.nombre}', 14, 110), (ficha, 11, 150)):
         hoja.append([texto])
         fila = hoja.max_row
         hoja.merge_cells(start_row=fila, start_column=1, end_row=fila, end_column=17)
@@ -127,29 +123,37 @@ def libro_kardex(articulo, hojas, totales, *, seleccion):
         celda.font = Font(name='Calibri', size=fuente, color='FF000000', bold=fila == 1)
         celda.alignment = Alignment(wrap_text=True, vertical='center')
         hoja.row_dimensions[fila].height = (fuente + 4) * len(wrap(texto, width=ancho_estimado)) + 4
-    _agregar_fila_excel(hoja, [None] * 4 + ['Documento', None, 'Entradas', None, None,
-                                           'Salidas', None, None, 'Saldo'], destacada=True)
-    for inicio, fin in ((5, 6), (7, 9), (10, 12), (13, 15)):
-        hoja.merge_cells(start_row=hoja.max_row, start_column=inicio, end_row=hoja.max_row, end_column=fin)
-        hoja.cell(hoja.max_row, inicio).alignment = Alignment(horizontal='center', vertical='center')
-    _agregar_fila_excel(hoja, [
-        'No.', 'Fecha', 'Descripción', 'Proveedor/Dependencia', 'No. de factura', 'Fecha de factura',
-        'Unidades', 'Costo U.', 'Costo T.', 'Unidades', 'Costo U.', 'Costo T.', 'Unidades', 'Costo U.', 'Costo T.',
-        'Observación', 'Estado',
-    ], destacada=True)
-    fila_columnas = hoja.max_row
-    hoja.row_dimensions[fila_columnas].height = 18
+    filas_articulo = hoja.max_row
 
-    for bloque in hojas:
+    for indice, bloque in enumerate(hojas):
+        if indice:
+            hoja.row_breaks.append(Break(id=hoja.max_row))
+        if bloque['lineas']:
+            referencia = f'KARDEX N° {bloque["numero_kardex"]}'
+            if bloque['referencia_anterior']:
+                referencia += f' · Viene de Kardex N° {bloque["referencia_anterior"]}'
+            _agregar_fila_excel(hoja, [referencia], destacada=True)
+        if seleccion:
+            _agregar_fila_excel(hoja, [
+                'Selección de líneas. Los saldos conservan el historial completo, incluidas las líneas omitidas.',
+            ])
+            hoja.row_dimensions[hoja.max_row].height = 16
+        _agregar_fila_excel(hoja, [None] * 4 + ['Documento', None, 'Entradas', None, None,
+                                               'Salidas', None, None, 'Saldo'], destacada=True)
+        # Centrar por grupo sin combinar celdas dentro del rango del filtro.
+        for columna in range(5, 16):
+            hoja.cell(hoja.max_row, columna).alignment = Alignment(horizontal='centerContinuous', vertical='center')
+        _agregar_fila_excel(hoja, [
+            'No.', 'Fecha', 'Descripción', 'Proveedor/Dependencia', 'No. de factura', 'Fecha de factura',
+            'Unidades', 'Costo U.', 'Costo T.', 'Unidades', 'Costo U.', 'Costo T.', 'Unidades', 'Costo U.', 'Costo T.',
+            'Observación', 'Estado',
+        ], destacada=True)
+        hoja.row_dimensions[hoja.max_row].height = 18
+        if indice == 0:
+            fila_columnas = hoja.max_row
         if not bloque['lineas']:
             _agregar_fila_excel(hoja, ['No hay movimientos para este artículo.'])
             continue
-        if hoja.max_row > fila_columnas:
-            hoja.row_breaks.append(Break(id=hoja.max_row))
-        referencia = f'KARDEX N° {bloque["numero_kardex"]}'
-        if bloque['referencia_anterior']:
-            referencia += f' · Viene de Kardex N° {bloque["referencia_anterior"]}'
-        _agregar_fila_excel(hoja, [referencia], destacada=True)
         _agregar_fila_excel(hoja, ['VIENEN', *([None] * 11), bloque['saldo_unidades'],
                                   bloque['saldo_costo_unitario'], bloque['saldo_costo_total']], destacada=True)
         for mov in bloque['lineas']:
@@ -173,9 +177,9 @@ def libro_kardex(articulo, hojas, totales, *, seleccion):
     hoja.merge_cells(start_row=hoja.max_row, start_column=1, end_row=hoja.max_row, end_column=6)
     for columna, ancho in zip('ABCDEFGHIJKLMNOPQ', (5, 12, 11, 33, 18, 13, 9, 11, 13, 9, 11, 13, 9, 11, 13, 54, 14)):
         hoja.column_dimensions[columna].width = ancho
-    hoja.freeze_panes = f'C{fila_columnas + 1}'
+    hoja.freeze_panes = f'C{filas_articulo + 1}'
     hoja.auto_filter.ref = f'A{fila_columnas}:Q{ultima_fila_datos}'
-    hoja.print_title_rows = f'1:{fila_columnas}'
+    hoja.print_title_rows = f'1:{filas_articulo}'
     margen_lateral = MARGEN_LATERAL_PT / 72
     hoja.page_margins = PageMargins(
         left=margen_lateral, right=margen_lateral, top=MARGEN_MEMBRETE_CM / 2.54,
