@@ -1189,89 +1189,15 @@ def _datos_exportacion_kardex(request, articulo_id):
 @grupo_requerido('Administrador', 'Almacen')
 @require_http_methods(['GET', 'POST'])
 def exportar_kardex_excel(request, articulo_id):
-    from textwrap import wrap
-
     from django.http import HttpResponseBadRequest
-    from openpyxl.styles import PatternFill
-    from openpyxl.worksheet.page import PageMargins
-    from openpyxl.worksheet.pagebreak import Break
 
     try:
-        articulo, _, lineas, totales = _datos_exportacion_kardex(request, articulo_id)
+        articulo, movimientos, lineas, totales = _datos_exportacion_kardex(request, articulo_id)
     except ValidationError as exc:
         return HttpResponseBadRequest(exc.messages[0])
 
-    libro = Workbook()
-    hoja = libro.active
-    hoja.title = 'Kardex'
-    ficha = (
-        f'Código {articulo.codigo} · Renglón {articulo.renglon_presupuestario or "—"} · '
-        f'Unidad de medida {articulo.unidad_medida or "—"} · Categoría {articulo.categoria or "S/C"}'
-    )
-    for texto, fuente, ancho_estimado in ((f'Kardex · {articulo.nombre}', 14, 110), (ficha, 11, 150)):
-        hoja.append([texto])
-        fila = hoja.max_row
-        hoja.merge_cells(start_row=fila, start_column=1, end_row=fila, end_column=15)
-        celda = hoja.cell(fila, 1)
-        celda.font = Font(name='Calibri', size=fuente, color='182536', bold=fila == 1)
-        celda.alignment = Alignment(wrap_text=True, vertical='center')
-        hoja.row_dimensions[fila].height = (fuente + 4) * len(wrap(texto, width=ancho_estimado)) + 4
-    hoja.append(['Fecha', 'Tipo', 'Entrada', 'Costo U.', 'Costo entrada', 'Salida',
-                 'Costo salida', 'Saldo', 'Costo saldo', 'Estado', 'Observación', 'Línea',
-                 'Documento: No. de factura', 'Fecha de factura', 'Proveedor/Dependencia'])
-    fila_columnas = hoja.max_row
-    fuente_tabla = Font(name='Calibri', size=8)
-    for mov in lineas:
-        hoja.append([timezone.localdate(mov.fecha), mov.get_tipo_movimiento_display(),
-                     mov.entrada_cantidad, mov.precio_unitario, mov.entrada_costo_total,
-                     mov.salida_cantidad, mov.salida_costo_total, mov.saldo_calculado,
-                     mov.saldo_costo_total, mov.estado_kardex, mov.observacion or '',
-                     mov.linea_kardex, mov.numero_documento or None, mov.fecha_documento,
-                     mov.proveedor_dependencia or None])
-        for celda in hoja[hoja.max_row]:
-            celda.font = fuente_tabla
-            if isinstance(celda.value, str):
-                celda.data_type = 's'
-        for columna in (1, 14):
-            hoja.cell(hoja.max_row, columna).number_format = 'dd/mm/yyyy'
-
-    seleccion = request.method == 'POST'
-    hoja.append(['Totales seleccionados' if seleccion else 'Totales', None,
-                 totales['total_ingresos'], None, totales['total_costo_ingresos'], totales['total_salidas'],
-                 totales['total_costo_salidas'], totales['saldo_final_unidades'], totales['saldo_final_costo'],
-                 None, 'El saldo corresponde a la última línea seleccionada.' if seleccion else None])
-    hoja.merge_cells(start_row=hoja.max_row, start_column=1, end_row=hoja.max_row, end_column=2)
-    for celdas in hoja.iter_rows(min_row=fila_columnas + 1, min_col=3, max_col=9):
-        for celda in celdas:
-            if celda.column in (4, 5, 7, 9):
-                celda.number_format = '"Q"#,##0.00'
-    fuente_destacada = Font(name='Calibri', size=8, bold=True)
-    for fila in (hoja[fila_columnas], hoja[hoja.max_row]):
-        for celda in fila:
-            celda.font = fuente_destacada
-            celda.fill = PatternFill('solid', fgColor='E5EEF6')
-            celda.alignment = Alignment(wrap_text=True, vertical='center')
-    hoja.row_dimensions[fila_columnas].height = 29
-    for columna, ancho in zip('ABCDEFGHIJKLMNO', (12, 9, 9, 12, 15, 9, 15, 9, 15, 11, 52, 8, 22, 13, 32)):
-        hoja.column_dimensions[columna].width = ancho
-    for columna in ('K', 'M', 'O'):
-        for celda in hoja[columna][fila_columnas:-1]:
-            celda.alignment = Alignment(wrap_text=True, vertical='center')
-    hoja.freeze_panes = f'C{fila_columnas + 1}'
-    hoja.auto_filter.ref = f'A{fila_columnas}:O{fila_columnas + len(lineas)}'
-    hoja.print_title_rows = f'1:{fila_columnas}'
-    margen_lateral = kardex_exportacion.MARGEN_LATERAL_PT / 72
-    hoja.page_margins = PageMargins(
-        left=margen_lateral, right=margen_lateral, top=kardex_exportacion.MARGEN_MEMBRETE_CM / 2.54,
-        bottom=kardex_exportacion.MARGEN_INFERIOR_PT / 72, header=0, footer=0,
-    )
-    hoja.page_setup.paperSize = hoja.PAPERSIZE_LEGAL
-    hoja.page_setup.orientation = hoja.ORIENTATION_LANDSCAPE
-    hoja.page_setup.fitToWidth = 1
-    hoja.page_setup.fitToHeight = 0
-    hoja.sheet_properties.pageSetUpPr.fitToPage = True
-    for corte in range(kardex_exportacion.LINEAS_POR_HOJA, len(lineas), kardex_exportacion.LINEAS_POR_HOJA):
-        hoja.row_breaks.append(Break(id=corte + fila_columnas))
+    hojas = kardex_exportacion.hojas_kardex(movimientos, lineas)
+    libro = kardex_exportacion.libro_kardex(articulo, hojas, totales, seleccion=request.method == 'POST')
     respuesta = HttpResponse(content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
     respuesta['Content-Disposition'] = f'attachment; filename="kardex_{articulo.pk}.xlsx"'
     libro.save(respuesta)

@@ -96,30 +96,39 @@ class KardexExportacionTests(TestCase):
         excel = self.client.post(self.ruta('excel'), datos)
         hoja = load_workbook(BytesIO(excel.content)).active
         self.assertEqual(hoja['A1'].value, 'Kardex · Cajas')
-        self.assertEqual((hoja['L4'].value, hoja['L5'].value), (4, 31))
-        self.assertEqual((hoja['H4'].value, hoja['H5'].value, hoja['I5'].value), (8, 62, 310))
-        self.assertEqual((hoja['M4'].value, hoja['M4'].data_type), ('=1+1', 's'))
-        self.assertEqual(hoja['N4'].value.date(), date(2026, 12, 7))
-        self.assertEqual(hoja['O4'].value, 'Suministros de Oficina de Guatemala, Sociedad Anónima')
-        self.assertEqual((hoja['A6'].value, hoja['C6'].value, hoja['H6'].value), ('Totales seleccionados', 4, 62))
+        self.assertIn('incluidas las líneas omitidas', hoja['A3'].value)
+        self.assertEqual(hoja['A6'].value, 'KARDEX N° KDX-PR-04')
+        self.assertEqual([hoja[c].value for c in ('A7', 'M7', 'N7', 'O7')], ['VIENEN', 6, 5, 30])
+        self.assertEqual((hoja['A8'].value, hoja['A9'].value), (4, 31))
+        self.assertEqual([hoja[c].value for c in ('M8', 'M9', 'N9', 'O9')], [8, 62, 5, 310])
+        self.assertEqual((hoja['E8'].value, hoja['E8'].data_type), ('=1+1', 's'))
+        self.assertEqual(hoja['F8'].value.date(), date(2026, 12, 7))
+        self.assertEqual(hoja['D8'].value, 'Suministros de Oficina de Guatemala, Sociedad Anónima')
+        self.assertEqual([hoja[c].value for c in ('A10', 'G10', 'M10', 'O10')], ['Totales seleccionados', 4, 62, 310])
 
     def test_excel_completo_tiene_todas_las_lineas_y_formato_de_impresion(self):
         hoja = load_workbook(BytesIO(self.client.get(self.ruta('excel')).content)).active
-        self.assertEqual((hoja.max_row, hoja['L34'].value, hoja['A35'].value), (35, 31, 'Totales'))
+        self.assertEqual((hoja.max_row, hoja['A39'].value, hoja['A40'].value), (40, 31, 'Totales'))
         self.assertEqual(hoja['A1'].value, 'Kardex · Cajas')
         self.assertEqual(hoja['A2'].value,
                          'Código PR-707 · Renglón 268 · Unidad de medida Unidad (Unid) · Categoría Suministro')
-        self.assertIn('A1:O1', hoja.merged_cells)
-        self.assertIn('A2:O2', hoja.merged_cells)
-        self.assertEqual(hoja.print_title_rows, '$1:$3')
-        self.assertEqual(hoja.freeze_panes, 'C4')
-        self.assertEqual(hoja.auto_filter.ref, 'A3:O34')
+        self.assertIn('A1:Q1', hoja.merged_cells)
+        self.assertIn('A2:Q2', hoja.merged_cells)
+        self.assertEqual(hoja.print_title_rows, '$1:$4')
+        self.assertEqual(hoja.freeze_panes, 'C5')
+        self.assertEqual(hoja.auto_filter.ref, 'A4:Q39')
         self.assertEqual((hoja.page_setup.paperSize, hoja.page_setup.orientation), (5, 'landscape'))
         self.assertAlmostEqual(hoja.page_margins.top * 2.54, 4.5)
         self.assertAlmostEqual(hoja.page_margins.left * 72, 19)
         self.assertAlmostEqual(hoja.page_margins.right * 72, 19)
         self.assertAlmostEqual(hoja.page_margins.bottom * 72, 13)
-        self.assertEqual([salto.id for salto in hoja.row_breaks.brk], [33])
+        self.assertEqual([salto.id for salto in hoja.row_breaks.brk], [36])
+        self.assertEqual([hoja[c].value for c in ('G3', 'J3', 'M3')], ['Entradas', 'Salidas', 'Saldo'])
+        self.assertEqual(hoja['A5'].value, 'KARDEX N° KDX-PR-01')
+        self.assertEqual([hoja[c].value for c in ('A6', 'M6', 'N6', 'O6')], ['VIENEN', 0, 0, 0])
+        self.assertEqual(hoja['A36'].value, 30)
+        self.assertEqual(hoja['A37'].value, 'KARDEX N° KDX-PR-31 · Viene de Kardex N° KDX-PR-01')
+        self.assertEqual([hoja[c].value for c in ('A38', 'M38', 'N38', 'O38')], ['VIENEN', 60, 5, 300])
         web = self.client.get(reverse('almacen:historial_kardex', args=[self.articulo.pk]))
         self.assertContains(web, 'Documento de factura')
         self.assertContains(web, 'Proveedor/Dependencia')
@@ -151,12 +160,23 @@ class KardexExportacionTests(TestCase):
         form1h.objects.filter(pk=factura.pk).update(proveedor=None, dependencia=dependencia)
         seleccion = {'lineas': [self.movimientos[0].pk, salida.pk, reversa.pk]}
         hoja = load_workbook(BytesIO(self.client.post(self.ruta('excel'), seleccion).content)).active
-        self.assertEqual([hoja[f'O{i}'].value for i in (4, 5, 6)], ['Unidad de Compras', 'PREVETEN', 'PREVETEN'])
+        self.assertEqual([hoja[f'D{i}'].value for i in (8, 9, 10)], ['Unidad de Compras', 'PREVETEN', 'PREVETEN'])
+        self.assertEqual([hoja[c].value for c in ('G9', 'H9', 'I9', 'J9', 'K9', 'L9', 'M9', 'N9', 'O9')],
+                         [0, 0, 0, 1, 5, 5, 61, 5, 305])
+        self.assertEqual(hoja['Q10'].value, 'Reversión')
         pdf = self.client.post(self.ruta('pdf'), seleccion)
         texto = PdfReader(BytesIO(pdf.content)).pages[0].extract_text()
         self.assertRegex(texto, r'Proveedor/Dependencia')
         self.assertIn('Unidad de Compras', texto)
         self.assertEqual(texto.count('PREVETEN'), 2)
+        self.assertIn('Reversión', texto)
+
+    def test_excel_sin_movimientos(self):
+        articulo = Articulo.objects.create(codigo='PR-VACIO', nombre='Sin movimientos')
+        respuesta = self.client.get(reverse('almacen:exportar_kardex_excel', args=[articulo.pk]))
+        hoja = load_workbook(BytesIO(respuesta.content)).active
+        self.assertEqual(hoja['A5'].value, 'No hay movimientos para este artículo.')
+        self.assertEqual([hoja[c].value for c in ('A6', 'M6', 'O6')], ['Totales', 0, 0])
 
     def test_rechaza_seleccion_vacia_y_lineas_de_otro_articulo(self):
         otro = Articulo.objects.create(codigo='PR-OTRO', nombre='Otro artículo')

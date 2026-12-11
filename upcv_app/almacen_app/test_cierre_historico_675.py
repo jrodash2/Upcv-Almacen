@@ -131,7 +131,7 @@ class CierreHistorico675Tests(TransactionTestCase):
         self.assertIn('Q0.00', texto)
         excel = self.client.get(reverse('almacen:exportar_kardex_excel', args=args))
         hoja = load_workbook(BytesIO(excel.content)).active
-        self.assertEqual((hoja.max_row, hoja.max_column, hoja['I9'].value), (10, 15, 0))
+        self.assertEqual((hoja.max_row, hoja.max_column, hoja['O12'].value), (13, 17, 0))
 
     def test_cambio_de_evidencia_bloquea_y_rol_requerido(self):
         otro = User.objects.create_user(username='sin_rol')
@@ -226,12 +226,15 @@ class CierreHistorico675Tests(TransactionTestCase):
 
         excel = self.client.get(reverse('almacen:exportar_kardex_excel', args=args))
         hoja = load_workbook(BytesIO(excel.content)).active
-        self.assertEqual((hoja.max_row, hoja.max_column), (11, 15))
-        self.assertEqual((hoja['F9'].value, hoja['G9'].value, hoja['H9'].value, hoja['I9'].value),
-                         (1200, 24960, 0, 0))
-        self.assertEqual(hoja['O9'].value, 'Proveedor de medallas')
-        self.assertEqual((hoja['C10'].value, hoja['D10'].value, hoja['E10'].value,
-                          hoja['H10'].value, hoja['I10'].value), (1200, 20.8, 24960, 1200, 24960))
+        self.assertEqual((hoja.max_row, hoja.max_column), (14, 17))
+        self.assertEqual([hoja[c].value for c in ('J12', 'K12', 'L12', 'M12', 'N12', 'O12')],
+                         [1200, 20.8, 24960, 0, 0, 0])
+        self.assertEqual(hoja['D12'].value, 'Proveedor de medallas')
+        self.assertEqual([hoja[c].value for c in ('G13', 'H13', 'I13', 'M13', 'N13', 'O13')],
+                         [1200, 20.8, 24960, 1200, 20.8, 24960])
+        parcial_excel = self.client.post(reverse('almacen:exportar_kardex_excel', args=args), {'lineas': [posterior.pk]})
+        hoja_parcial = load_workbook(BytesIO(parcial_excel.content)).active
+        self.assertEqual([hoja_parcial[c].value for c in ('A7', 'M7', 'N7', 'O7')], ['VIENEN', 0, 0, 0])
 
     def test_cambio_documental_del_ingreso_invalida_huella(self):
         posterior = preparar_ingreso_posterior(self.articulo)

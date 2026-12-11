@@ -70,15 +70,15 @@
           <td class="origen-destino">{{ mov.proveedor_dependencia }}</td>
           <td>{{ mov.numero_documento }}{% if mov.fecha_documento %} · {{ mov.fecha_documento|fecha_corta }}{% endif %}</td>
           <td>{{ mov.entrada_cantidad|cantidad_formato }}</td>
-          <td>{% if mov.es_entrada %}{{ mov.precio_unitario|quetzales }}{% else %}{{ 0|quetzales }}{% endif %}</td>
+          <td>{{ mov.costo_unitario_entrada|quetzales }}</td>
           <td>{{ mov.entrada_costo_total|quetzales }}</td>
           <td>{{ mov.salida_cantidad|cantidad_formato }}</td>
-          <td>{% if mov.es_salida %}{{ mov.precio_unitario|quetzales }}{% else %}{{ 0|quetzales }}{% endif %}</td>
+          <td>{{ mov.costo_unitario_salida|quetzales }}</td>
           <td>{{ mov.salida_costo_total|quetzales }}</td>
           <td class="saldo">{{ mov.saldo_calculado|cantidad_formato }}</td>
           <td class="saldo">{{ mov.precio_unitario_saldo|quetzales }}</td>
           <td class="saldo">{{ mov.saldo_costo_total|quetzales }}</td>
-          <td class="observacion">{{ mov.observacion|default_if_none:"" }}{% if mov.esta_revertido or mov.es_reversion %} <strong>{{ mov.estado_kardex }}</strong>{% endif %}{% if mov.sin_costo %} <strong>Revisar costo</strong>{% endif %}</td>
+          <td class="observacion">{{ mov.observacion|default_if_none:"" }}{% for marca in mov.marcas_kardex %} <strong>{{ marca }}</strong>{% endfor %}</td>
         </tr>
         {% empty %}
         <tr><td colspan="15">No hay movimientos para este artículo.</td></tr>
