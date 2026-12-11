@@ -5,7 +5,7 @@ from textwrap import wrap
 
 from django.utils.timezone import localdate
 from openpyxl import Workbook
-from openpyxl.styles import Alignment, Font, PatternFill
+from openpyxl.styles import Alignment, Font
 from openpyxl.worksheet.page import PageMargins
 from openpyxl.worksheet.pagebreak import Break
 
@@ -93,7 +93,7 @@ def hojas_kardex(movimientos, seleccion):
 
 def _agregar_fila_excel(hoja, valores, *, destacada=False):
     hoja.append(valores)
-    fuente = Font(name='Calibri', size=8, bold=destacada, color='182536')
+    fuente = Font(name='Calibri', size=8, bold=destacada, color='FF000000')
     for celda in hoja[hoja.max_row]:
         celda.font = fuente
         if isinstance(celda.value, str):
@@ -105,8 +105,6 @@ def _agregar_fila_excel(hoja, valores, *, destacada=False):
         elif celda.column in (7, 10, 13):
             celda.number_format = '#,##0'
         celda.alignment = Alignment(vertical='center', wrap_text=celda.column in (4, 5, 16, 17))
-        if destacada:
-            celda.fill = PatternFill('solid', fgColor='E5EEF6')
 
 
 def libro_kardex(articulo, hojas, totales, *, seleccion):
@@ -126,7 +124,7 @@ def libro_kardex(articulo, hojas, totales, *, seleccion):
         fila = hoja.max_row
         hoja.merge_cells(start_row=fila, start_column=1, end_row=fila, end_column=17)
         celda = hoja.cell(fila, 1)
-        celda.font = Font(name='Calibri', size=fuente, color='182536', bold=fila == 1)
+        celda.font = Font(name='Calibri', size=fuente, color='FF000000', bold=fila == 1)
         celda.alignment = Alignment(wrap_text=True, vertical='center')
         hoja.row_dimensions[fila].height = (fuente + 4) * len(wrap(texto, width=ancho_estimado)) + 4
     _agregar_fila_excel(hoja, [None] * 4 + ['Documento', None, 'Entradas', None, None,

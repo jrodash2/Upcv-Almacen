@@ -6,19 +6,17 @@
   <title>Kardex</title>
   <style>
     @page { size: legal landscape; margin: {{ margen_membrete_cm|unlocalize }}cm {{ margen_lateral_pt }}pt {{ margen_inferior_pt }}pt; @bottom-right { content: "Página " counter(page) " de " counter(pages); font-size: 7pt; } }
-    body { margin: 0; font: {{ fuente|default:"7pt" }}/1.04 "Segoe UI", Arial, sans-serif; color: #182536; }
+    body { margin: 0; font: {{ fuente|default:"7pt" }}/1.04 "Segoe UI", Arial, sans-serif; color: #000; }
     section + section { break-before: page; }
     h1 { margin: 0 0 2pt; font-size: 11pt; }
     p { margin: 0 0 2pt; }
     .ficha { margin-bottom: 3pt; }
     table { width: 100%; table-layout: fixed; border-collapse: collapse; }
-    th, td { padding: .5pt 2pt; border: .45pt solid #8794a2; text-align: center; overflow-wrap: anywhere; }
-    th, .totales { background: #e5edf4; font-weight: bold; }
+    th, td { padding: .5pt 2pt; border: .45pt solid #777; text-align: center; overflow-wrap: anywhere; }
+    th, .totales { font-weight: bold; }
     tr { break-inside: avoid; }
-    .vienen { background: #f1f5f8; }
     .origen-destino, .observacion { text-align: left; }
     .observacion { white-space: pre-line; }
-    .saldo { background: #f5f8fa; }
   </style>
 </head>
 <body>
@@ -55,7 +53,7 @@
       </thead>
       <tbody>
         {% if hoja.lineas %}
-        <tr class="vienen">
+        <tr>
           <td colspan="5"><strong>VIENEN</strong></td><td colspan="6"></td>
           <td>{{ hoja.saldo_unidades|cantidad_formato }}</td>
           <td>{{ hoja.saldo_costo_unitario|quetzales }}</td>
@@ -75,9 +73,9 @@
           <td>{{ mov.salida_cantidad|cantidad_formato }}</td>
           <td>{{ mov.costo_unitario_salida|quetzales }}</td>
           <td>{{ mov.salida_costo_total|quetzales }}</td>
-          <td class="saldo">{{ mov.saldo_calculado|cantidad_formato }}</td>
-          <td class="saldo">{{ mov.precio_unitario_saldo|quetzales }}</td>
-          <td class="saldo">{{ mov.saldo_costo_total|quetzales }}</td>
+          <td>{{ mov.saldo_calculado|cantidad_formato }}</td>
+          <td>{{ mov.precio_unitario_saldo|quetzales }}</td>
+          <td>{{ mov.saldo_costo_total|quetzales }}</td>
           <td class="observacion">{{ mov.observacion|default_if_none:"" }}{% for marca in mov.marcas_kardex %} <strong>{{ marca }}</strong>{% endfor %}</td>
         </tr>
         {% empty %}
