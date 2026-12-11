@@ -1203,13 +1203,14 @@ def exportar_kardex_excel(request, articulo_id):
     hoja.title = 'Kardex'
     hoja.append(['Fecha', 'Tipo', 'Entrada', 'Costo U.', 'Costo entrada', 'Salida',
                  'Costo salida', 'Saldo', 'Costo saldo', 'Estado', 'Observación', 'Línea',
-                 'Documento: No. de factura', 'Fecha de factura'])
+                 'Documento: No. de factura', 'Fecha de factura', 'Proveedor/Dependencia'])
     for mov in lineas:
         hoja.append([timezone.localdate(mov.fecha), mov.get_tipo_movimiento_display(),
                      mov.entrada_cantidad, mov.precio_unitario, mov.entrada_costo_total,
                      mov.salida_cantidad, mov.salida_costo_total, mov.saldo_calculado,
                      mov.saldo_costo_total, mov.estado_kardex, mov.observacion or '',
-                     mov.linea_kardex, mov.numero_documento or None, mov.fecha_documento])
+                     mov.linea_kardex, mov.numero_documento or None, mov.fecha_documento,
+                     mov.proveedor_dependencia or None])
         for celda in hoja[hoja.max_row]:
             if isinstance(celda.value, str):
                 celda.data_type = 's'
@@ -1232,14 +1233,15 @@ def exportar_kardex_excel(request, articulo_id):
             celda.fill = PatternFill('solid', fgColor='E5EEF6')
             celda.alignment = Alignment(wrap_text=True, vertical='center')
     hoja.row_dimensions[1].height = 29
-    for columna, ancho in zip('ABCDEFGHIJKLMN', (12, 9, 9, 12, 15, 9, 15, 9, 15, 11, 38, 8, 22, 13)):
+    for columna, ancho in zip('ABCDEFGHIJKLMNO', (12, 9, 9, 12, 15, 9, 15, 9, 15, 11, 38, 8, 22, 13, 32)):
         hoja.column_dimensions[columna].width = ancho
-    for fila in hoja.iter_rows(min_row=2, max_row=hoja.max_row, min_col=11, max_col=13):
-        for celda in (fila[0], fila[2]):
+    for columna in ('K', 'M', 'O'):
+        for celda in hoja[columna][1:-1]:
             celda.alignment = Alignment(wrap_text=True, vertical='center')
     hoja.freeze_panes = 'C2'
-    hoja.auto_filter.ref = f'A1:N{1 + len(lineas)}'
+    hoja.auto_filter.ref = f'A1:O{1 + len(lineas)}'
     hoja.print_title_rows = '1:1'
+    hoja.page_margins.top = kardex_exportacion.MARGEN_MEMBRETE_CM / 2.54
     hoja.page_setup.paperSize = hoja.PAPERSIZE_LEGAL
     hoja.page_setup.orientation = hoja.ORIENTATION_LANDSCAPE
     hoja.page_setup.fitToWidth = 1
@@ -1265,7 +1267,10 @@ def exportar_kardex_pdf(request, articulo_id):
     except ValidationError as exc:
         return HttpResponseBadRequest(exc.messages[0])
     hojas = kardex_exportacion.hojas_kardex(movimientos, lineas)
-    context = {'articulo': articulo, 'hojas': hojas, 'totales': totales, 'seleccion': request.method == 'POST'}
+    context = {
+        'articulo': articulo, 'hojas': hojas, 'totales': totales, 'seleccion': request.method == 'POST',
+        'margen_membrete_cm': kardex_exportacion.MARGEN_MEMBRETE_CM,
+    }
     # Compactar las hojas con observaciones extensas. El motor puede continuar
     # en otra página si el texto excepcionalmente largo no cabe sin recortar.
     for fuente in ('7pt', '6.5pt', '6pt', '5.5pt'):

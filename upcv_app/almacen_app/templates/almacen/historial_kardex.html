@@ -60,6 +60,7 @@
                 <th>No.</th>
                 <th>Fecha</th>
                 <th>Tipo</th>
+                <th>Proveedor/Dependencia</th>
                 <th>Documento de factura</th>
                 <th>Entrada</th>
                 <th>Costo U.</th>
@@ -80,6 +81,7 @@
                 <td>{{ m.linea_kardex }}</td>
                 <td>{{ m.fecha|fecha_corta }}</td>
                 <td>{{ m.get_tipo_movimiento_display }}</td>
+                <td>{{ m.proveedor_dependencia }}</td>
                 <td>{{ m.numero_documento }}{% if m.fecha_documento %}<small class="d-block text-muted">{{ m.fecha_documento|fecha_corta }}</small>{% endif %}</td>
                 <td>{{ m.entrada_cantidad|cantidad_formato }}</td>
                 <td>{{ m.precio_unitario|quetzales }}</td>
@@ -93,13 +95,13 @@
               </tr>
               {% empty %}
               <tr>
-                <td colspan="14" class="text-center">No hay movimientos para este artículo.</td>
+                <td colspan="15" class="text-center">No hay movimientos para este artículo.</td>
               </tr>
               {% endfor %}
             </tbody>
             <tfoot>
               <tr class="fw-bold">
-                <th colspan="5" scope="row">Totales</th>
+                <th colspan="6" scope="row">Totales</th>
                 <td>{{ totales.total_ingresos|cantidad_formato }}</td>
                 <td></td>
                 <td>{{ totales.total_costo_ingresos|quetzales }}</td>

@@ -30,7 +30,8 @@ def preparar_caso():
     departamento = Departamento.objects.create(id_departamento='C675', nombre='Prueba')
 
     def ingreso(numero, cantidad, precio):
-        factura = form1h.objects.create(numero_factura=f'F{numero}', numero_serie=numero, estado='confirmado')
+        factura = form1h.objects.create(numero_factura=f'F{numero}', numero_serie=numero, estado='confirmado',
+                                        proveedor_nombre='Proveedor de medallas')
         detalle = DetalleFactura.objects.create(
             form1h=factura, articulo=articulo, cantidad=cantidad,
             precio_unitario=Decimal(precio), renglon=294, id_linea=1,
@@ -130,7 +131,7 @@ class CierreHistorico675Tests(TransactionTestCase):
         self.assertIn('Q0.00', texto)
         excel = self.client.get(reverse('almacen:exportar_kardex_excel', args=args))
         hoja = load_workbook(BytesIO(excel.content)).active
-        self.assertEqual((hoja.max_row, hoja.max_column, hoja['I7'].value), (8, 14, 0))
+        self.assertEqual((hoja.max_row, hoja.max_column, hoja['I7'].value), (8, 15, 0))
 
     def test_cambio_de_evidencia_bloquea_y_rol_requerido(self):
         otro = User.objects.create_user(username='sin_rol')
@@ -214,10 +215,10 @@ class CierreHistorico675Tests(TransactionTestCase):
         paginas = PdfReader(BytesIO(pdf.content)).pages
         self.assertEqual(len(paginas), 1)
         texto = ' '.join(paginas[0].extract_text().split())
-        self.assertRegex(texto, r'6 30/11/2026 Salida F713546 0 Q0\.00 Q0\.00 1,200 Q20\.80 '
+        self.assertRegex(texto, r'6 30/11/2026 Salida Proveedor de medallas F713546 0 Q0\.00 Q0\.00 1,200 Q20\.80 '
                                   r'Q24,960\.0\s?0 0 Q0\.00 Q0\.00 Reversión original')
         self.assertRegex(texto, r'7 03/12/2026 Ingreso FACT-POSTERIOR 1,200 Q20\.80 Q24,960\.0\s?0 '
-                                  r'0 Q0\.00 Q0\.00 1,200 Q20\.80 Q24,960\.0\s?0 Ingreso desde Form 1H F713580')
+                                  r'0 Q0\.00 Q0\.00 1,200 Q20\.80 Q24,960\.0\s?0\s*Ingreso desde Form 1H F713580')
         parcial = self.client.post(reverse('almacen:exportar_kardex_pdf', args=args), {'lineas': [posterior.pk]})
         texto_parcial = PdfReader(BytesIO(parcial.content)).pages[0].extract_text()
         self.assertRegex(texto_parcial, r'VIENEN\s+0\s+Q0\.00\s+Q0\.00')
@@ -225,9 +226,10 @@ class CierreHistorico675Tests(TransactionTestCase):
 
         excel = self.client.get(reverse('almacen:exportar_kardex_excel', args=args))
         hoja = load_workbook(BytesIO(excel.content)).active
-        self.assertEqual((hoja.max_row, hoja.max_column), (9, 14))
+        self.assertEqual((hoja.max_row, hoja.max_column), (9, 15))
         self.assertEqual((hoja['F7'].value, hoja['G7'].value, hoja['H7'].value, hoja['I7'].value),
                          (1200, 24960, 0, 0))
+        self.assertEqual(hoja['O7'].value, 'Proveedor de medallas')
         self.assertEqual((hoja['C8'].value, hoja['D8'].value, hoja['E8'].value,
                           hoja['H8'].value, hoja['I8'].value), (1200, 20.8, 24960, 1200, 24960))
 

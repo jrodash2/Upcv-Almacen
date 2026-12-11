@@ -4,23 +4,43 @@ from decimal import Decimal
 from .models import DetalleFactura, ReversionMovimiento
 
 LINEAS_POR_HOJA = 30
+MARGEN_MEMBRETE_CM = 4.5
 CERO = Decimal('0.00')
 
 
 def preparar_lineas(movimientos):
-    fuentes = {mov.pk: mov.fuente_factura_id for mov in movimientos}
-    reversiones = [mov.pk for mov in movimientos if mov.es_reversion and not mov.fuente_factura_id]
-    fuentes.update(ReversionMovimiento.objects.filter(
-        movimiento_reversion_id__in=reversiones, movimiento_original__fuente_factura__isnull=False,
-    ).values_list('movimiento_reversion_id', 'movimiento_original__fuente_factura_id'))
+    originales = {
+        pk: (factura_id, departamento or destino)
+        for pk, factura_id, departamento, destino in ReversionMovimiento.objects.filter(
+            movimiento_reversion_id__in=[mov.pk for mov in movimientos if mov.es_reversion],
+        ).values_list(
+            'movimiento_reversion_id', 'movimiento_original__fuente_factura_id',
+            'movimiento_original__fuente_despacho__requerimiento__departamento__nombre',
+            'movimiento_original__fuente_asignacion__destino__nombre',
+        )
+    }
+    fuentes = {mov.fuente_factura_id for mov in movimientos if mov.fuente_factura_id}
+    fuentes.update(factura_id for factura_id, _ in originales.values() if factura_id)
     documentos = {
-        pk: (numero, fecha) for pk, numero, fecha in DetalleFactura.objects.filter(
-            pk__in={pk for pk in fuentes.values() if pk is not None},
-        ).values_list('pk', 'form1h__numero_factura', 'form1h__fecha_factura')
+        pk: (numero, fecha, (nombre or '').strip() or proveedor or dependencia or '')
+        for pk, numero, fecha, nombre, proveedor, dependencia in DetalleFactura.objects.filter(
+            pk__in=fuentes,
+        ).values_list(
+            'pk', 'form1h__numero_factura', 'form1h__fecha_factura',
+            'form1h__proveedor_nombre', 'form1h__proveedor__nombre', 'form1h__dependencia__nombre',
+        )
     }
     for numero_linea, mov in enumerate(movimientos, 1):
         mov.linea_kardex = numero_linea
-        mov.numero_documento, mov.fecha_documento = documentos.get(fuentes[mov.pk], ('', None))
+        factura_original, dependencia = originales.get(mov.pk, (None, None))
+        mov.numero_documento, mov.fecha_documento, proveedor = documentos.get(
+            mov.fuente_factura_id or factura_original, ('', None, ''),
+        )
+        if mov.fuente_despacho_id:
+            dependencia = mov.fuente_despacho.requerimiento.departamento.nombre
+        elif mov.fuente_asignacion_id:
+            dependencia = mov.fuente_asignacion.destino.nombre
+        mov.proveedor_dependencia = dependencia or proveedor
         mov.estado_kardex = (
             'Revertido' if mov.esta_revertido else 'Reversión' if mov.es_reversion
             else 'Revisar costo' if mov.sin_costo else 'Activo'
