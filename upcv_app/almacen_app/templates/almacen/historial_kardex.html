@@ -31,20 +31,36 @@
     <div class="card">
       <div class="card-body">
         
-        {% if articulo %}
-          <a href="{% url 'almacen:exportar_kardex_pdf' articulo.id %}" target="_blank" class="btn btn-primary mb-3">
-            Ver Kardex PDF
-          </a>
-        {% else %}
-          <p>No hay artículo seleccionado.</p>
-        {% endif %}
+        {% url 'almacen:exportar_kardex_pdf' articulo.id as url_pdf %}
+        {% url 'almacen:exportar_kardex_excel' articulo.id as url_excel %}
+        <div class="d-flex flex-wrap gap-2 mb-3">
+          <a href="{{ url_pdf }}" target="_blank" rel="noopener" class="btn btn-outline-primary">Ver Kardex PDF</a>
+          <a href="{{ url_excel }}" class="btn btn-outline-success">Descargar Excel completo</a>
+        </div>
+        <form id="exportar-lineas-kardex" method="post" action="{{ url_pdf }}">
+          {% csrf_token %}
+          {% if movimientos %}
+          <div class="d-flex flex-wrap align-items-center gap-2 mb-3">
+            <button type="submit" class="btn btn-primary" data-exportar-lineas>Descargar PDF de la selección</button>
+            <button type="submit" class="btn btn-success" formaction="{{ url_excel }}" data-exportar-lineas>Descargar Excel de la selección</button>
+            <button type="button" class="btn btn-outline-secondary" id="limpiar-lineas-kardex" hidden>Limpiar selección</button>
+            <span id="total-lineas-kardex" class="text-muted" aria-live="polite"></span>
+          </div>
+          {% endif %}
 
         <div class="dt-ext table-responsive custom-scrollbar">
-          <table class="display datatables" id="tabla-historial-kardex">
+          <table class="display datatables" id="tabla-historial-kardex" data-order='[[1,"asc"]]'>
             <thead>
               <tr>
+                <th data-orderable="false" data-searchable="false">
+                  <input type="checkbox" id="seleccionar-pagina-kardex" class="form-check-input"
+                         aria-label="Seleccionar las líneas visibles" title="Seleccionar las líneas visibles" hidden>
+                  <span class="visually-hidden">Selección</span>
+                </th>
+                <th>No.</th>
                 <th>Fecha</th>
                 <th>Tipo</th>
+                <th>Documento de factura</th>
                 <th>Entrada</th>
                 <th>Costo U.</th>
                 <th>Costo entrada</th>
@@ -59,8 +75,12 @@
             <tbody>
               {% for m in movimientos %}
               <tr>
+                <td><input type="checkbox" name="lineas" value="{{ m.pk }}" class="form-check-input"
+                           aria-label="Seleccionar línea {{ m.linea_kardex }}"></td>
+                <td>{{ m.linea_kardex }}</td>
                 <td>{{ m.fecha|fecha_corta }}</td>
                 <td>{{ m.get_tipo_movimiento_display }}</td>
+                <td>{{ m.numero_documento }}{% if m.fecha_documento %}<small class="d-block text-muted">{{ m.fecha_documento|fecha_corta }}</small>{% endif %}</td>
                 <td>{{ m.entrada_cantidad|cantidad_formato }}</td>
                 <td>{{ m.precio_unitario|quetzales }}</td>
                 <td>{{ m.entrada_costo_total|quetzales }}</td>
@@ -73,25 +93,31 @@
               </tr>
               {% empty %}
               <tr>
-                <td colspan="11" class="text-center">No hay movimientos para este artículo.</td>
+                <td colspan="14" class="text-center">No hay movimientos para este artículo.</td>
               </tr>
               {% endfor %}
             </tbody>
+            <tfoot>
+              <tr class="fw-bold">
+                <th colspan="5" scope="row">Totales</th>
+                <td>{{ totales.total_ingresos|cantidad_formato }}</td>
+                <td></td>
+                <td>{{ totales.total_costo_ingresos|quetzales }}</td>
+                <td>{{ totales.total_salidas|cantidad_formato }}</td>
+                <td>{{ totales.total_costo_salidas|quetzales }}</td>
+                <td>{{ totales.saldo_final_unidades|cantidad_formato }}</td>
+                <td>{{ totales.saldo_final_costo|quetzales }}</td>
+                <td colspan="2"></td>
+              </tr>
+            </tfoot>
           </table>
         </div>
-        {% if totales %}
-        <div class="mt-3 text-end">
-          <strong>Entradas:</strong> {{ totales.total_ingresos|cantidad_formato }} / {{ totales.total_costo_ingresos|quetzales }} &nbsp;
-          <strong>Salidas:</strong> {{ totales.total_salidas|cantidad_formato }} / {{ totales.total_costo_salidas|quetzales }} &nbsp;
-          <strong>Saldo final:</strong> {{ totales.saldo_final_unidades|cantidad_formato }} / {{ totales.saldo_final_costo|quetzales }}
-        </div>
-        {% endif %}
+        </form>
         
       </div>
     </div>
   </div>
 </div>
 
-<!-- Scripts para DataTables si los necesitas -->
-
+{% if movimientos %}<script defer src="{% static 'almacen_app/js/kardex-seleccion.js' %}"></script>{% endif %}
 {% endblock %}

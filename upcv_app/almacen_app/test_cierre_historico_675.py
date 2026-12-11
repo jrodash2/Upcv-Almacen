@@ -130,7 +130,7 @@ class CierreHistorico675Tests(TransactionTestCase):
         self.assertIn('Q0.00', texto)
         excel = self.client.get(reverse('almacen:exportar_kardex_excel', args=args))
         hoja = load_workbook(BytesIO(excel.content)).active
-        self.assertEqual((hoja.max_row, hoja.max_column, hoja['I7'].value), (7, 11, 0))
+        self.assertEqual((hoja.max_row, hoja.max_column, hoja['I7'].value), (8, 14, 0))
 
     def test_cambio_de_evidencia_bloquea_y_rol_requerido(self):
         otro = User.objects.create_user(username='sin_rol')
@@ -212,18 +212,20 @@ class CierreHistorico675Tests(TransactionTestCase):
 
         pdf = self.client.get(reverse('almacen:exportar_kardex_pdf', args=args))
         paginas = PdfReader(BytesIO(pdf.content)).pages
-        self.assertEqual(len(paginas), 2)
-        primera, segunda = (' '.join(pagina.extract_text().split()) for pagina in paginas)
-        self.assertRegex(primera, r'6 30/11/2026 Salida 0 Q0\.00 Q0\.00 1,200 Q20\.80 '
+        self.assertEqual(len(paginas), 1)
+        texto = ' '.join(paginas[0].extract_text().split())
+        self.assertRegex(texto, r'6 30/11/2026 Salida F713546 0 Q0\.00 Q0\.00 1,200 Q20\.80 '
                                   r'Q24,960\.0\s?0 0 Q0\.00 Q0\.00 Reversión original')
-        self.assertNotIn('F713580', primera)
-        self.assertRegex(segunda, r'VIENEN\s+0\s+Q0\.00\s+Q0\.00')
-        self.assertRegex(segunda, r'7 03/12/2026 Ingreso 1,200 Q20\.80 Q24,960\.0\s?0 '
+        self.assertRegex(texto, r'7 03/12/2026 Ingreso FACT-POSTERIOR 1,200 Q20\.80 Q24,960\.0\s?0 '
                                   r'0 Q0\.00 Q0\.00 1,200 Q20\.80 Q24,960\.0\s?0 Ingreso desde Form 1H F713580')
+        parcial = self.client.post(reverse('almacen:exportar_kardex_pdf', args=args), {'lineas': [posterior.pk]})
+        texto_parcial = PdfReader(BytesIO(parcial.content)).pages[0].extract_text()
+        self.assertRegex(texto_parcial, r'VIENEN\s+0\s+Q0\.00\s+Q0\.00')
+        self.assertNotIn('Reversión original', texto_parcial)
 
         excel = self.client.get(reverse('almacen:exportar_kardex_excel', args=args))
         hoja = load_workbook(BytesIO(excel.content)).active
-        self.assertEqual((hoja.max_row, hoja.max_column), (8, 11))
+        self.assertEqual((hoja.max_row, hoja.max_column), (9, 14))
         self.assertEqual((hoja['F7'].value, hoja['G7'].value, hoja['H7'].value, hoja['I7'].value),
                          (1200, 24960, 0, 0))
         self.assertEqual((hoja['C8'].value, hoja['D8'].value, hoja['E8'].value,

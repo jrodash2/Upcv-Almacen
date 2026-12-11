@@ -1,4 +1,4 @@
-from . import valoracion_inventario as valoracion
+from . import kardex_exportacion, valoracion_inventario as valoracion
 import uuid
 
 from .consumo_historico_division import contexto_lectura, lectura_consumos
@@ -1169,100 +1169,113 @@ from weasyprint import HTML
 def _procesar_movimientos_kardex(articulo, *, incluir_cierre=True):
     return valoracion.reconstruir(articulo, incluir_cierre=incluir_cierre)
 
+def _datos_exportacion_kardex(request, articulo_id):
+    articulo = get_object_or_404(Articulo.objects.select_related('categoria', 'unidad_medida'), pk=articulo_id)
+    movimientos, totales = _procesar_movimientos_kardex(articulo)
+    kardex_exportacion.preparar_lineas(movimientos)
+    if request.method == 'GET':
+        return articulo, movimientos, movimientos, totales
+
+    solicitadas = set(request.POST.getlist('lineas'))
+    if not solicitadas:
+        raise ValidationError('Seleccione al menos una línea del Kardex.')
+    seleccion = [mov for mov in movimientos if str(mov.pk) in solicitadas]
+    if len(seleccion) != len(solicitadas):
+        raise ValidationError('Una o más líneas no pertenecen al Kardex de este artículo.')
+    return articulo, movimientos, seleccion, kardex_exportacion.totales_seleccion(seleccion)
+
+
 @login_required
 @grupo_requerido('Administrador', 'Almacen')
-@require_GET
+@require_http_methods(['GET', 'POST'])
 def exportar_kardex_excel(request, articulo_id):
-    articulo = get_object_or_404(Articulo, pk=articulo_id)
-    movimientos, _ = _procesar_movimientos_kardex(articulo)
+    from django.http import HttpResponseBadRequest
+    from openpyxl.styles import Alignment, Font, PatternFill
+    from openpyxl.worksheet.pagebreak import Break
+
+    try:
+        articulo, _, lineas, totales = _datos_exportacion_kardex(request, articulo_id)
+    except ValidationError as exc:
+        return HttpResponseBadRequest(exc.messages[0])
+
     libro = Workbook()
     hoja = libro.active
     hoja.title = 'Kardex'
     hoja.append(['Fecha', 'Tipo', 'Entrada', 'Costo U.', 'Costo entrada', 'Salida',
-                 'Costo salida', 'Saldo', 'Costo saldo', 'Estado', 'Observación'])
-    for mov in movimientos:
-        estado = ('Revertido' if mov.esta_revertido else 'Reversión' if mov.es_reversion
-                  else 'Revisar costo' if mov.sin_costo else 'Activo')
-        hoja.append([timezone.localdate(mov.fecha).strftime('%d/%m/%Y'), mov.get_tipo_movimiento_display(),
+                 'Costo salida', 'Saldo', 'Costo saldo', 'Estado', 'Observación', 'Línea',
+                 'Documento: No. de factura', 'Fecha de factura'])
+    for mov in lineas:
+        hoja.append([timezone.localdate(mov.fecha), mov.get_tipo_movimiento_display(),
                      mov.entrada_cantidad, mov.precio_unitario, mov.entrada_costo_total,
                      mov.salida_cantidad, mov.salida_costo_total, mov.saldo_calculado,
-                     mov.saldo_costo_total, estado, mov.observacion or ''])
-        hoja.cell(hoja.max_row, 11).data_type = 's'
-        for columna in (4, 5, 7, 9):
-            hoja.cell(hoja.max_row, columna).number_format = '"Q"#,##0.00'
+                     mov.saldo_costo_total, mov.estado_kardex, mov.observacion or '',
+                     mov.linea_kardex, mov.numero_documento or None, mov.fecha_documento])
+        for celda in hoja[hoja.max_row]:
+            if isinstance(celda.value, str):
+                celda.data_type = 's'
+        for columna in (1, 14):
+            hoja.cell(hoja.max_row, columna).number_format = 'dd/mm/yyyy'
+
+    seleccion = request.method == 'POST'
+    hoja.append(['Totales seleccionados' if seleccion else 'Totales', None,
+                 totales['total_ingresos'], None, totales['total_costo_ingresos'], totales['total_salidas'],
+                 totales['total_costo_salidas'], totales['saldo_final_unidades'], totales['saldo_final_costo'],
+                 None, 'El saldo corresponde a la última línea seleccionada.' if seleccion else None])
+    hoja.merge_cells(start_row=hoja.max_row, start_column=1, end_row=hoja.max_row, end_column=2)
+    for celdas in hoja.iter_rows(min_row=2, min_col=3, max_col=9):
+        for celda in celdas:
+            if celda.column in (4, 5, 7, 9):
+                celda.number_format = '"Q"#,##0.00'
+    for fila in (hoja[1], hoja[hoja.max_row]):
+        for celda in fila:
+            celda.font = Font(bold=True)
+            celda.fill = PatternFill('solid', fgColor='E5EEF6')
+            celda.alignment = Alignment(wrap_text=True, vertical='center')
+    hoja.row_dimensions[1].height = 29
+    for columna, ancho in zip('ABCDEFGHIJKLMN', (12, 9, 9, 12, 15, 9, 15, 9, 15, 11, 38, 8, 22, 13)):
+        hoja.column_dimensions[columna].width = ancho
+    for fila in hoja.iter_rows(min_row=2, max_row=hoja.max_row, min_col=11, max_col=13):
+        for celda in (fila[0], fila[2]):
+            celda.alignment = Alignment(wrap_text=True, vertical='center')
+    hoja.freeze_panes = 'C2'
+    hoja.auto_filter.ref = f'A1:N{1 + len(lineas)}'
+    hoja.print_title_rows = '1:1'
+    hoja.page_setup.paperSize = hoja.PAPERSIZE_LEGAL
+    hoja.page_setup.orientation = hoja.ORIENTATION_LANDSCAPE
+    hoja.page_setup.fitToWidth = 1
+    hoja.page_setup.fitToHeight = 0
+    hoja.sheet_properties.pageSetUpPr.fitToPage = True
+    for corte in range(kardex_exportacion.LINEAS_POR_HOJA, len(lineas), kardex_exportacion.LINEAS_POR_HOJA):
+        hoja.row_breaks.append(Break(id=corte + 1))
     respuesta = HttpResponse(content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
     respuesta['Content-Disposition'] = f'attachment; filename="kardex_{articulo.pk}.xlsx"'
     libro.save(respuesta)
     return respuesta
 
 
+@login_required
+@grupo_requerido('Administrador', 'Almacen')
+@require_http_methods(['GET', 'POST'])
 def exportar_kardex_pdf(request, articulo_id):
-    from decimal import Decimal
-    from django.shortcuts import get_object_or_404, render
-    from django.http import HttpResponse
-    from weasyprint import HTML
+    from django.http import HttpResponseBadRequest
+    from django.utils.http import content_disposition_header
 
-    articulo = get_object_or_404(Articulo, id=articulo_id)
-    movimientos_con_precios, totales = _procesar_movimientos_kardex(articulo)
-
-    MAX_MOVS_POR_HOJA = 7
-    hojas = []
-    hoja_actual = []
-    linea_global = 1
-    saldo_unidades = 0
-    saldo_costo = Decimal('0.00')
-
-    referencia_anterior = None  # Inicializa sin referencia anterior
-
-    for m in movimientos_con_precios:
-        if len(hoja_actual) == 0:
-            hoja_actual.append({
-                'tipo': 'VIENEN',
-                'saldo_unidades': saldo_unidades,
-                'saldo_costo_unitario': saldo_unidades and (saldo_costo / saldo_unidades) or Decimal('0.00'),
-                'saldo_costo_total': saldo_costo
-            })
-
-        hoja_actual.append({
-            'tipo': 'MOVIMIENTO',
-            'nro': linea_global,
-            'movimiento': m
-        })
-
-        saldo_unidades = m.saldo_calculado
-        saldo_costo = m.saldo_costo_total
-        linea_global += 1
-
-        if len(hoja_actual) == MAX_MOVS_POR_HOJA:
-            numero_kardex_hoja = hoja_actual[1]['movimiento'].numero_kardex
-            hojas.append({
-                'numero_kardex': numero_kardex_hoja,
-                'referencia_anterior': referencia_anterior,
-                'lineas': hoja_actual,
-            })
-            referencia_anterior = numero_kardex_hoja  # Actualiza referencia para la siguiente hoja
-            hoja_actual = []
-
-    if hoja_actual:
-        numero_kardex_hoja = hoja_actual[1]['movimiento'].numero_kardex
-        hojas.append({
-            'numero_kardex': numero_kardex_hoja,
-            'referencia_anterior': referencia_anterior,
-            'lineas': hoja_actual,
-        })
-
-    html_string = render(request, 'almacen/pdf_kardex.html', {
-        'articulo': articulo,
-        'hojas': hojas,
-        'totales': totales,
-    }).content.decode('utf-8')
-
-    pdf_file = HTML(string=html_string).write_pdf()
-    response = HttpResponse(pdf_file, content_type='application/pdf')
-    response['Content-Disposition'] = f'inline; filename="kardex_{articulo.codigo}.pdf"'
+    try:
+        articulo, movimientos, lineas, totales = _datos_exportacion_kardex(request, articulo_id)
+    except ValidationError as exc:
+        return HttpResponseBadRequest(exc.messages[0])
+    hojas = kardex_exportacion.hojas_kardex(movimientos, lineas)
+    context = {'articulo': articulo, 'hojas': hojas, 'totales': totales, 'seleccion': request.method == 'POST'}
+    # Compactar las hojas con observaciones extensas. El motor puede continuar
+    # en otra página si el texto excepcionalmente largo no cabe sin recortar.
+    for fuente in ('7pt', '6.5pt', '6pt', '5.5pt'):
+        html_string = render_to_string('almacen/pdf_kardex.html', {**context, 'fuente': fuente})
+        documento = HTML(string=html_string).render()
+        if len(documento.pages) == len(hojas):
+            break
+    response = HttpResponse(documento.write_pdf(), content_type='application/pdf')
+    response['Content-Disposition'] = content_disposition_header(context['seleccion'], f'kardex_{articulo.codigo}.pdf')
     return response
-
-
 
 
 @login_required
@@ -1326,6 +1339,7 @@ def exportar_requerimiento_pdf(request, requerimiento_id):
 def historial_kardex_articulo(request, articulo_id):
     articulo = get_object_or_404(Articulo, id=articulo_id)
     movimientos, totales = _procesar_movimientos_kardex(articulo)
+    kardex_exportacion.preparar_lineas(movimientos)
     return render(request, 'almacen/historial_kardex.html', {
         'articulo': articulo,
         'movimientos': movimientos,
