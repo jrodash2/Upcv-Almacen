@@ -147,6 +147,17 @@ class EliminarDetalleRequerimientoTests(TestCase):
         self.assertEqual(self.eliminar(detalle).status_code, 200)
         self.assertEqual(self.saldo(f'D:{self.directa.pk}')['reservado'], 2)
 
+    def test_modal_recibe_articulo_actual_fuera_del_catalogo_directo(self):
+        detalle = self.detalle(observacion='Con "comillas" y <texto>')
+        self.directa.delete()
+        respuesta = self.client.get(reverse('almacen:detalle_requerimiento', args=[detalle.requerimiento_id]))
+        self.assertNotIn(self.a, respuesta.context['articulos'])
+        self.assertContains(respuesta, f'data-articulo-id="{self.a.pk}"')
+        self.assertContains(respuesta, f'data-articulo="{self.a.codigo} - {self.a.nombre}"')
+        self.assertContains(respuesta, 'data-cantidad="3"')
+        self.assertContains(respuesta, 'data-observacion="Con &quot;comillas&quot; y &lt;texto&gt;"')
+        self.assertContains(respuesta, 'Guardar Cambios')
+
     def test_anonimo_no_elimina(self):
         detalle = self.detalle()
         self.client.logout()
