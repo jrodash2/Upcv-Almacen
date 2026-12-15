@@ -20,8 +20,8 @@ class ImpresionRequerimientoTests(TestCase):
             id=902, departamento=self.departamento, creado_por=self.usuario)
         self.url = reverse('almacen:exportar_requerimiento_pdf', args=[self.requerimiento.pk])
 
-    def pdf(self):
-        response = self.client.get(self.url)
+    def pdf(self, url=None):
+        response = self.client.get(url or self.url)
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response['Content-Type'], 'application/pdf')
         return PdfReader(BytesIO(response.content))
@@ -56,3 +56,25 @@ class ImpresionRequerimientoTests(TestCase):
         texto = '\n'.join(page.extract_text() for page in self.pdf().pages)
         self.assertIn('Sin solicitud vinculada', texto)
         self.assertNotIn('REQ-000902', texto)
+
+    def test_observacion_cambia_a_partir_del_requerimiento_927_inclusive(self):
+        casos = (
+            (926, 1200, '021'),
+            (927, 65, '021 / 022'),
+            (928, None, '021 / 022'),
+        )
+        for numero_requerimiento, numero_solicitud, renglones in casos:
+            with self.subTest(numero_requerimiento=numero_requerimiento):
+                requerimiento = Requerimiento.objects.create(
+                    id=numero_requerimiento, departamento=self.departamento, creado_por=self.usuario,
+                )
+                if numero_solicitud is not None:
+                    SolicitudRequerimiento.objects.create(
+                        id=numero_solicitud, usuario_solicitante=self.usuario, departamento=self.departamento,
+                        estado='convertida', requerimiento=requerimiento,
+                    )
+                url = reverse('almacen:exportar_requerimiento_pdf', args=[requerimiento.pk])
+                texto = ' '.join(' '.join(page.extract_text() for page in self.pdf(url).pages).split())
+                self.assertIn(f'Observación: El {renglones} del departamento o sección se compromete', texto)
+                if numero_solicitud is not None:
+                    self.assertIn(f'CORRELATIVO DE LA SOLICITUD {numero_solicitud:04d}', texto)
