@@ -158,6 +158,74 @@ class EliminarDetalleRequerimientoTests(TestCase):
         self.assertContains(respuesta, 'data-observacion="Con &quot;comillas&quot; y &lt;texto&gt;"')
         self.assertContains(respuesta, 'Guardar Cambios')
 
+    def editar_convertido(self, detalle, cantidad, articulo=None):
+        return self.client.post(reverse('almacen:editar_detalle_requerimiento'), {
+            'detalle_id': detalle.pk, 'articulo': articulo or detalle.articulo_id,
+            'cantidad': cantidad, 'observaciones': 'Observación editada',
+        }, follow=True)
+
+    def test_rebaja_convertida_directa_de_50_a_40_libera_solo_la_diferencia(self):
+        self.directa.cantidad_asignada = 50
+        self.directa.save(update_fields=['cantidad_asignada'])
+        clave = f'D:{self.directa.pk}'
+        self.assertEqual(self.crear([(self.a, 50, False)], [clave]).status_code, 201)
+        req = self.convertir(SolicitudRequerimiento.objects.get())
+        detalle = req.detalles.get()
+        kardex = list(Kardex.objects.values())
+
+        for _ in range(2):
+            respuesta = self.editar_convertido(detalle, 40)
+            self.assertContains(respuesta, 'Detalle actualizado correctamente.')
+            self.assertEqual(self.saldo(clave)['reservado'], 40)
+            self.assertEqual(self.saldo(clave)['disponible'], 10)
+        detalle.refresh_from_db()
+        origen = detalle.detalle_solicitud_origen
+        self.assertEqual((origen.cantidad, origen.cantidad_editada, origen.asignacion_directa_id),
+                         (50, 40, self.directa.pk))
+        self.assertEqual((detalle.articulo_id, detalle.cantidad, detalle.observacion),
+                         (self.a.pk, 40, 'Observación editada'))
+
+        self.assertContains(self.editar_convertido(detalle, 41), 'Ingrese una cantidad')
+        self.assertContains(self.editar_convertido(detalle, 39, articulo=self.b.pk), 'artículo de la solicitud original')
+        self.assertEqual(self.saldo(clave)['reservado'], 40)
+        self.assertEqual(list(Kardex.objects.values()), kardex)
+
+    def test_rebaja_convertida_division_conserva_otras_reservas_y_permite_anular(self):
+        division = self.division()
+        clave_division = f'V:{division.pk}'
+        clave_directa = f'D:{self.directa.pk}'
+        self.assertEqual(self.crear([(self.a, 3, False), (self.a, 4, False)],
+                                    [clave_directa, clave_division]).status_code, 201)
+        req = self.convertir(SolicitudRequerimiento.objects.get())
+        detalle = req.detalles.get(detalle_solicitud_origen__division_articulo_ubicacion=division)
+        self.assertContains(self.editar_convertido(detalle, 2), 'Detalle actualizado correctamente.')
+        self.assertEqual(self.saldo(clave_directa)['reservado'], 3)
+        self.assertEqual(self.saldo(clave_division)['reservado'], 2)
+        detalle.refresh_from_db()
+        self.assertEqual((detalle.cantidad, detalle.detalle_solicitud_origen.cantidad), (2, 4))
+        self.client.post(reverse('almacen:anular_requerimiento', args=[req.pk]),
+                         {'motivo_anulacion': 'Anulación de prueba'})
+        req.refresh_from_db()
+        self.assertEqual(req.estado, 'rechazado')
+        self.assertEqual(self.saldo(clave_directa)['reservado'], 0)
+        self.assertEqual(self.saldo(clave_division)['reservado'], 0)
+
+    def test_despacho_usa_la_cantidad_rebajada(self):
+        fixtures.FuentesDisponibilidadTests.ingreso(self)
+        division = self.division()
+        clave = f'V:{division.pk}'
+        self.assertEqual(self.crear([(self.a, 4, False)], [clave]).status_code, 201)
+        req = self.convertir(SolicitudRequerimiento.objects.get())
+        detalle = req.detalles.get()
+        self.assertContains(self.editar_convertido(detalle, 2), 'Detalle actualizado correctamente.')
+        req.estado = 'enviado'
+        req.save(update_fields=['estado'])
+        self.client.post(reverse('almacen:despachar_requerimiento', args=[req.pk]), {f'cantidades[{detalle.pk}]': 2})
+        detalle.refresh_from_db()
+        self.assertEqual((detalle.cantidad, detalle.cantidad_despachada), (2, 2))
+        self.assertEqual((self.saldo(clave)['reservado'], self.saldo(clave)['consumido']), (0, 2))
+        self.assertContains(self.editar_convertido(detalle, 1), 'con entregas')
+
     def test_anonimo_no_elimina(self):
         detalle = self.detalle()
         self.client.logout()

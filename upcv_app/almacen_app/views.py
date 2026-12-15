@@ -5,7 +5,10 @@ from .consumo_historico_division import contexto_lectura, lectura_consumos
 
 from .formatos_cantidades import cantidad_formato, formato_excel_cantidad
 from .categorias_solicitud import filtrar_por_tipos, tipo_categoria
-from .disponibilidad import (fuentes_departamento, totales_departamento, bloquear_departamento, validar_y_reservar, liberar_reservas_division, resumen_global_articulo)
+from .disponibilidad import (
+    bloquear_departamento, fuentes_departamento, liberar_reservas_division,
+    reducir_reserva_convertida, resumen_global_articulo, totales_departamento, validar_y_reservar,
+)
 from datetime import datetime, timezone
 from venv import logger
 from django import forms
@@ -1126,19 +1129,49 @@ def editar_detalle_requerimiento(request):
 
         try:
             detalle = DetalleRequerimiento.objects.get(id=detalle_id)
-            bloquear_departamento(detalle.requerimiento.departamento)
+            requerimiento = detalle.requerimiento
+            bloquear_departamento(requerimiento.departamento)
+            requerimiento = Requerimiento.objects.select_for_update().get(pk=requerimiento.pk)
             detalle = DetalleRequerimiento.objects.select_for_update().get(pk=detalle.pk)
+            detalle.requerimiento = requerimiento
             if detalle.cantidad_despachada:
                 messages.error(request, 'Una línea con entregas conserva su artículo y cantidades.')
                 return redirect('almacen:detalle_requerimiento', requerimiento_id=detalle.requerimiento_id)
-            if detalle.requerimiento.solicitudes_origen.exists():
-                messages.error(request, 'Este detalle conserva una fuente reservada. Anule el requerimiento y cree una nueva solicitud para cambiar su desglose.')
-                return redirect('almacen:detalle_requerimiento', requerimiento_id=detalle.requerimiento_id)
-            articulo = Articulo.objects.get(id=articulo_id)
             try:
                 nueva_cantidad = int(cantidad)
             except (TypeError, ValueError):
                 nueva_cantidad = 0
+            if requerimiento.solicitudes_origen.exists():
+                if not (request.user.groups.filter(name__in=['Administrador', 'Almacen']).exists()
+                        or UsuarioDepartamento.objects.filter(
+                            usuario=request.user, departamento_id=requerimiento.departamento_id,
+                        ).exists()):
+                    messages.error(request, 'No tiene permiso para editar este requerimiento.')
+                    return redirect('almacen:acceso_denegado')
+                destino = redirect('almacen:detalle_requerimiento', requerimiento_id=requerimiento.pk)
+                if (requerimiento.estado != 'pendiente' or detalle.estado != 'pendiente'
+                        or Kardex.objects.filter(fuente_despacho=detalle).exists()):
+                    messages.error(request, 'Solo se pueden editar líneas pendientes sin despachos.')
+                    return destino
+                if str(detalle.articulo_id) != articulo_id:
+                    messages.error(request, 'El detalle conserva el artículo de la solicitud original.')
+                    return destino
+                if not 0 < nueva_cantidad <= detalle.cantidad:
+                    messages.error(request, f'Ingrese una cantidad entre 1 y {cantidad_formato(detalle.cantidad)}.')
+                    return destino
+                try:
+                    with transaction.atomic():
+                        if nueva_cantidad < detalle.cantidad:
+                            reducir_reserva_convertida(detalle, nueva_cantidad)
+                        detalle.cantidad = nueva_cantidad
+                        detalle.observacion = observaciones
+                        detalle.save(update_fields=['cantidad', 'observacion'])
+                except ValidationError as error:
+                    messages.error(request, ' '.join(error.messages))
+                else:
+                    messages.success(request, 'Detalle actualizado correctamente.')
+                return destino
+            articulo = Articulo.objects.get(id=articulo_id)
             saldo = sum((f['disponible'] for f in fuentes_departamento(detalle.requerimiento.departamento)
                          if f['origen'] == 'Directo' and f['articulo'].pk == articulo.pk), Decimal('0'))
             if articulo.pk == detalle.articulo_id:

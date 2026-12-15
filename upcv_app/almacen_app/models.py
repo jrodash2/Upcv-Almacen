@@ -934,6 +934,10 @@ class DetalleRequerimiento(models.Model):
         ('despachado', 'Despachado'),
     ], default='pendiente')
 
+    @property
+    def cantidad_pendiente(self):
+        return max(0, self.cantidad - self.cantidad_despachada)
+
     @transaction.atomic
     def save(self, *args, **kwargs):
         if self.estado in ('parcial', 'despachado') and self.cantidad_despachada:
@@ -1033,6 +1037,7 @@ class DetalleSolicitudRequerimiento(models.Model):
     articulo = models.ForeignKey(Articulo, on_delete=models.CASCADE)
     division_articulo_ubicacion = models.ForeignKey(DivisionArticuloUbicacion, on_delete=models.SET_NULL, null=True, blank=True, related_name="detalles_solicitud")
     cantidad = models.PositiveIntegerField()
+    cantidad_editada = models.PositiveIntegerField(null=True, blank=True, editable=False)
     observacion = models.TextField(blank=True, null=True)
 
     class Meta:
@@ -1040,6 +1045,10 @@ class DetalleSolicitudRequerimiento(models.Model):
             condition=~models.Q(asignacion_directa__isnull=False, division_articulo_ubicacion__isnull=False),
             name='solicitud_una_fuente',
         )]
+
+    @property
+    def cantidad_vigente(self):
+        return self.cantidad if self.cantidad_editada is None else self.cantidad_editada
 
     @property
     def origen_label(self):

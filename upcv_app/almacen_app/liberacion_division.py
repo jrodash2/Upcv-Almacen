@@ -65,7 +65,9 @@ def estado_liberacion(asignacion):
             elif sol.estado == 'convertida' and sol.requerimiento_id and sol.requerimiento.estado in ACTIVOS:
                 if not despacho:
                     motivos.append('Un requerimiento vigente no tiene origen de despacho verificable.')
-                esperado_reservado += max(ZERO, Decimal(detalle.cantidad) - gastado)
+                    esperado_reservado += detalle.cantidad
+                elif not despacho.cancelado_en:
+                    esperado_reservado += max(ZERO, Decimal(detalle.cantidad_vigente) - gastado)
         if esperado_reservado > ubicacion.cantidad_reservada or esperado_consumido > consumo_efectivo:
             motivos.append('Las solicitudes o despachos exceden los contadores de su ubicación; requiere revisión.')
         # Consumos antiguos sin enlace exacto solo se aceptan si hay despachos
