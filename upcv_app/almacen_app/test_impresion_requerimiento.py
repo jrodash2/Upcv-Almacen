@@ -74,7 +74,10 @@ class ImpresionRequerimientoTests(TestCase):
                         estado='convertida', requerimiento=requerimiento,
                     )
                 url = reverse('almacen:exportar_requerimiento_pdf', args=[requerimiento.pk])
-                texto = ' '.join(' '.join(page.extract_text() for page in self.pdf(url).pages).split())
+                lineas = [linea for page in self.pdf(url).pages for linea in page.extract_text().splitlines()]
+                texto = ' '.join(' '.join(lineas).split())
                 self.assertIn(f'Observación: El {renglones} del departamento o sección se compromete', texto)
+                self.assertTrue(any('garantizando su correcta distribución' in ' '.join(linea.split())
+                                    for linea in lineas), lineas)
                 if numero_solicitud is not None:
                     self.assertIn(f'CORRELATIVO DE LA SOLICITUD {numero_solicitud:04d}', texto)
