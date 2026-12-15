@@ -147,6 +147,44 @@ class EliminarDetalleRequerimientoTests(TestCase):
         self.assertEqual(self.eliminar(detalle).status_code, 200)
         self.assertEqual(self.saldo(f'D:{self.directa.pk}')['reservado'], 2)
 
+    def test_edicion_muestra_articulo_actual_aunque_no_este_en_el_catalogo_directo(self):
+        detalle = self.detalle(observacion='Con "comillas" y <texto>')
+        self.directa.delete()
+        url = reverse('almacen:detalle_requerimiento', args=[detalle.requerimiento_id])
+        respuesta = self.client.get(url)
+        self.assertNotIn(self.a, respuesta.context['articulos'])
+        self.assertContains(respuesta, f'data-articulo-id="{self.a.pk}"')
+        self.assertContains(respuesta, f'data-articulo="{self.a.codigo} - {self.a.nombre}"')
+        self.assertContains(respuesta, 'data-observacion="Con &quot;comillas&quot; y &lt;texto&gt;"')
+        self.assertContains(respuesta, 'Guardar Cambios')
+        resultado = self.client.post(reverse('almacen:editar_detalle_requerimiento'), {
+            'detalle_id': detalle.pk, 'articulo': self.a.pk, 'cantidad': 3, 'observaciones': 'Editada',
+        })
+        self.assertRedirects(resultado, url)
+        detalle.refresh_from_db()
+        self.assertEqual((detalle.articulo_id, detalle.cantidad, detalle.observacion), (self.a.pk, 3, 'Editada'))
+
+    def test_detalle_convertido_desde_division_muestra_el_articulo_y_protege_su_reserva(self):
+        division = self.division()
+        self.directa.delete()
+        self.assertEqual(self.crear([(self.a, 3, False)], [f'V:{division.pk}']).status_code, 201)
+        req = self.convertir(SolicitudRequerimiento.objects.get())
+        detalle = req.detalles.get()
+        url = reverse('almacen:detalle_requerimiento', args=[req.pk])
+        respuesta = self.client.get(url)
+        self.assertNotIn(self.a, respuesta.context['articulos'])
+        self.assertContains(respuesta, f'data-articulo="{self.a.codigo} - {self.a.nombre}"')
+        self.assertContains(respuesta, 'title="Ver detalle"')
+        self.assertContains(respuesta, 'conserva el artículo y la cantidad reservados')
+        self.assertNotContains(respuesta, 'Guardar Cambios')
+        resultado = self.client.post(reverse('almacen:editar_detalle_requerimiento'), {
+            'detalle_id': detalle.pk, 'articulo': self.b.pk, 'cantidad': 2,
+        })
+        self.assertRedirects(resultado, url)
+        detalle.refresh_from_db()
+        self.assertEqual((detalle.articulo_id, detalle.cantidad), (self.a.pk, 3))
+        self.assertEqual(self.saldo(f'V:{division.pk}')['reservado'], 3)
+
     def test_anonimo_no_elimina(self):
         detalle = self.detalle()
         self.client.logout()
