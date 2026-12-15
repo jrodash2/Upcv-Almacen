@@ -1,7 +1,7 @@
 """Inspección de solo lectura; nunca elimina ni reconcilia reservas."""
 import json
 from django.core.management.base import BaseCommand, CommandError
-from almacen_app.disponibilidad import fuentes_departamento, reserva_division_documentada
+from almacen_app.disponibilidad import fuentes_departamento, ACTIVOS
 from almacen_app.models import Departamento, DetalleRequerimiento, DetalleSolicitudRequerimiento, DivisionArticuloUbicacion
 
 
@@ -24,7 +24,7 @@ class Command(BaseCommand):
             for f in filas], 'solicitudes': list(DetalleSolicitudRequerimiento.objects.filter(
                 solicitud__departamento=dept, articulo__codigo=options['codigo']).values(
                     'id', 'solicitud_id', 'solicitud__estado', 'solicitud__requerimiento_id',
-                    'solicitud__requerimiento__estado', 'cantidad', 'cantidad_editada', 'asignacion_directa_id',
+                    'solicitud__requerimiento__estado', 'cantidad', 'asignacion_directa_id',
                     'division_articulo_ubicacion_id', 'detalle_requerimiento_id')),
             'despachos': list(DetalleRequerimiento.objects.filter(requerimiento__departamento=dept,
                 articulo__codigo=options['codigo']).values('id', 'requerimiento_id', 'requerimiento__estado',
@@ -35,7 +35,17 @@ class Command(BaseCommand):
         }
         comparacion = []
         for source in DivisionArticuloUbicacion.objects.filter(ubicacion=dept, division_articulo__articulo__codigo=options['codigo']):
-            documentada, ambiguos = reserva_division_documentada(source)
+            documentada = 0
+            ambiguos = []
+            for detalle in source.detalles_solicitud.select_related('solicitud__requerimiento', 'detalle_requerimiento'):
+                solicitud = detalle.solicitud
+                if solicitud.estado == 'pendiente':
+                    documentada += detalle.cantidad
+                elif solicitud.estado == 'convertida' and solicitud.requerimiento_id and solicitud.requerimiento.estado in ACTIVOS:
+                    if detalle.detalle_requerimiento_id:
+                        documentada += max(0, detalle.cantidad - detalle.detalle_requerimiento.cantidad_despachada)
+                    else:
+                        ambiguos.append(detalle.pk)
             comparacion.append({'asignacion_id': source.pk, 'reserva_contador': source.cantidad_reservada,
                                 'reserva_activa_documentada': documentada,
                                 'detalles_convertidos_sin_vinculo': ambiguos,

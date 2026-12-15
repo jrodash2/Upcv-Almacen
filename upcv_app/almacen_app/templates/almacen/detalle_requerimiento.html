@@ -4,7 +4,6 @@
 {% load moneda_filters %}
 {% load static %}
 {% load estado_tags %}
-{% load l10n %}
 {% block content %}
 {% load custom_filters %}
 
@@ -204,11 +203,9 @@
                               <div class="d-flex justify-content-center gap-2 flex-wrap">
                                 <button type="button"
                                         class="btn btn-outline-warning btn-sm riho-btn editar-detalle-btn"
-                                        data-id="{{ detalle.id|unlocalize }}"
-                                        data-articulo-id="{{ detalle.articulo_id|unlocalize }}"
-                                        data-articulo="{{ detalle.articulo.codigo }} - {{ detalle.articulo.nombre }}"
-                                        data-cantidad="{{ detalle.cantidad|unlocalize }}"
-                                        data-observacion="{{ detalle.observacion|default_if_none:'' }}"
+                                        data-id="{{ detalle.id }}"
+                                        data-bs-toggle="modal"
+                                        data-bs-target="#editarDetalleModal"
                                         title="Editar detalle">
                                   <i class="fa fa-edit"></i>
                                 </button>
@@ -509,28 +506,20 @@
       <div class="modal-body p-4">
 
         <div class="title-wrapper pb-3 modal-heading text-center">
-          <h5 id="editarDetalleModalLabel" class="theme-name mb-0"><span>Editar - </span>Detalle de Requerimiento</h5>
-          {% if solicitud_relacionada %}
-            <p>Puede cambiar la cantidad según el saldo de la fuente original y actualizar las observaciones.</p>
-          {% else %}
-            <p>Modifique los campos necesarios y guarde los cambios.</p>
-          {% endif %}
+          <h5 class="theme-name mb-0"><span>Editar - </span>Detalle de Requerimiento</h5>
+          <p>Modifique los campos necesarios y guarde los cambios.</p>
         </div>
 
         <form id="formEditarDetalle" method="post" action="{% url 'almacen:editar_detalle_requerimiento' %}">
           {% csrf_token %}
           <input type="hidden" id="editarDetalleId" name="detalle_id">
-          {% if solicitud_relacionada %}<input type="hidden" id="editarArticuloOriginal" name="articulo">{% endif %}
 
           <div class="mb-3">
             <label for="editarArticulo" class="form-label">Artículo</label>
-            <select class="form-control" id="editarArticulo" name="articulo" {% if solicitud_relacionada %}disabled{% else %}required{% endif %}>
-              <option value="" data-articulo-actual disabled hidden></option>
-              {% if not solicitud_relacionada %}
-                {% for articulo in articulos %}
-                  <option value="{{ articulo.id|unlocalize }}">{{ articulo.codigo }} - {{ articulo.nombre }} — Categoría: {{ articulo.categoria.nombre|default:"S/C" }} — Renglón: {{ articulo.renglon_presupuestario|default:"S/R" }}</option>
-                {% endfor %}
-              {% endif %}
+            <select class="form-control" id="editarArticulo" name="articulo" required>
+              {% for articulo in articulos %}
+                <option value="{{ articulo.id }}">{{ articulo.codigo }} - {{ articulo.nombre }} — Categoría: {{ articulo.categoria.nombre|default:"S/C" }} — Renglón: {{ articulo.renglon_presupuestario|default:"S/R" }}</option>
+              {% endfor %}
             </select>
           </div>
 
@@ -625,26 +614,29 @@
 {% if puede_gestionar_requerimiento %}
 <script>
 document.addEventListener('DOMContentLoaded', function () {
-  const modal = document.getElementById('editarDetalleModal');
-  const selector = document.getElementById('editarArticulo');
-  const articuloActual = selector.querySelector('[data-articulo-actual]');
-  const articuloOriginal = document.getElementById('editarArticuloOriginal');
-  document.querySelectorAll('.editar-detalle-btn').forEach(boton => {
-    boton.addEventListener('click', function () {
-      const detalle = boton.dataset;
-      const listado = Array.from(selector.options).some(opcion =>
-        opcion !== articuloActual && opcion.value === detalle.articuloId
-      );
-      articuloActual.value = listado ? '' : detalle.articuloId;
-      articuloActual.textContent = detalle.articulo;
-      articuloActual.disabled = listado;
-      articuloActual.hidden = listado;
-      selector.value = detalle.articuloId;
-      if (articuloOriginal) articuloOriginal.value = detalle.articuloId;
-      document.getElementById('editarDetalleId').value = detalle.id;
-      document.getElementById('editarCantidad').value = detalle.cantidad;
-      document.getElementById('editarObservaciones').value = detalle.observacion;
-      bootstrap.Modal.getOrCreateInstance(modal).show(boton);
+  // Cuando se hace click en editar
+  document.querySelectorAll('.editar-detalle-btn').forEach(function(button) {
+    button.addEventListener('click', function() {
+      const detalleId = this.getAttribute('data-id');
+
+      // Usar fetch para obtener datos del detalle (puedes hacer un endpoint API que devuelva JSON con detalle)
+      fetch(`/almacen/api/detalle_requerimiento/${detalleId}/`)  // ejemplo de endpoint
+        .then(response => response.json())
+        .then(data => {
+          // Rellenar formulario en el modal
+          document.getElementById('editarDetalleId').value = data.id;
+          document.getElementById('editarArticulo').value = data.articulo_id;
+          document.getElementById('editarCantidad').value = data.cantidad;
+          document.getElementById('editarObservaciones').value = data.observacion || '';
+
+          // Mostrar modal con Bootstrap 5
+          var editarModal = new bootstrap.Modal(document.getElementById('editarDetalleModal'));
+          editarModal.show();
+        })
+        .catch(error => {
+          console.error('Error al obtener datos del detalle:', error);
+          alert('No se pudo cargar la información del detalle.');
+        });
     });
   });
 });
