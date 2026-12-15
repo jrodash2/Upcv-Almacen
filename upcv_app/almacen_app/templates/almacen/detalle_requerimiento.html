@@ -209,8 +209,8 @@
                                         data-articulo="{{ detalle.articulo.codigo }} - {{ detalle.articulo.nombre }}"
                                         data-cantidad="{{ detalle.cantidad|unlocalize }}"
                                         data-observacion="{{ detalle.observacion|default_if_none:'' }}"
-                                        title="{% if solicitud_relacionada %}Ver detalle{% else %}Editar detalle{% endif %}">
-                                  <i class="fa {% if solicitud_relacionada %}fa-eye{% else %}fa-edit{% endif %}"></i>
+                                        title="Editar detalle">
+                                  <i class="fa fa-edit"></i>
                                 </button>
                                 <button type="button"
                                         class="btn btn-outline-danger btn-sm riho-btn eliminar-detalle-btn"
@@ -509,9 +509,9 @@
       <div class="modal-body p-4">
 
         <div class="title-wrapper pb-3 modal-heading text-center">
-          <h5 id="editarDetalleModalLabel" class="theme-name mb-0"><span>{% if solicitud_relacionada %}Ver{% else %}Editar{% endif %} - </span>Detalle de Requerimiento</h5>
+          <h5 id="editarDetalleModalLabel" class="theme-name mb-0"><span>Editar - </span>Detalle de Requerimiento</h5>
           {% if solicitud_relacionada %}
-            <p>Este detalle conserva el artículo y la cantidad reservados en la solicitud original. Para cambiar el desglose, anule el requerimiento y cree una nueva solicitud.</p>
+            <p>Puede cambiar la cantidad según el saldo de la fuente original y actualizar las observaciones.</p>
           {% else %}
             <p>Modifique los campos necesarios y guarde los cambios.</p>
           {% endif %}
@@ -520,6 +520,7 @@
         <form id="formEditarDetalle" method="post" action="{% url 'almacen:editar_detalle_requerimiento' %}">
           {% csrf_token %}
           <input type="hidden" id="editarDetalleId" name="detalle_id">
+          {% if solicitud_relacionada %}<input type="hidden" id="editarArticuloOriginal" name="articulo">{% endif %}
 
           <div class="mb-3">
             <label for="editarArticulo" class="form-label">Artículo</label>
@@ -535,20 +536,16 @@
 
           <div class="mb-3">
             <label for="editarCantidad" class="form-label">Cantidad</label>
-            <input type="number" class="form-control" id="editarCantidad" name="cantidad" min="1" {% if solicitud_relacionada %}readonly{% else %}required{% endif %}>
+            <input type="number" class="form-control" id="editarCantidad" name="cantidad" min="1" required>
           </div>
 
           <div class="mb-3">
             <label for="editarObservaciones" class="form-label">Observaciones</label>
-            <textarea class="form-control" id="editarObservaciones" name="observaciones" rows="3" {% if solicitud_relacionada %}readonly{% endif %}></textarea>
+            <textarea class="form-control" id="editarObservaciones" name="observaciones" rows="3"></textarea>
           </div>
 
           <div class="text-end">
-            {% if solicitud_relacionada %}
-              <button type="button" class="btn btn-secondary gestor-btn" data-bs-dismiss="modal">Cerrar</button>
-            {% else %}
-              <button type="submit" class="btn btn-primary gestor-btn">Guardar Cambios</button>
-            {% endif %}
+            <button type="submit" class="btn btn-primary gestor-btn">Guardar Cambios</button>
           </div>
         </form>
 
@@ -631,6 +628,7 @@ document.addEventListener('DOMContentLoaded', function () {
   const modal = document.getElementById('editarDetalleModal');
   const selector = document.getElementById('editarArticulo');
   const articuloActual = selector.querySelector('[data-articulo-actual]');
+  const articuloOriginal = document.getElementById('editarArticuloOriginal');
   document.querySelectorAll('.editar-detalle-btn').forEach(boton => {
     boton.addEventListener('click', function () {
       const detalle = boton.dataset;
@@ -642,6 +640,7 @@ document.addEventListener('DOMContentLoaded', function () {
       articuloActual.disabled = listado;
       articuloActual.hidden = listado;
       selector.value = detalle.articuloId;
+      if (articuloOriginal) articuloOriginal.value = detalle.articuloId;
       document.getElementById('editarDetalleId').value = detalle.id;
       document.getElementById('editarCantidad').value = detalle.cantidad;
       document.getElementById('editarObservaciones').value = detalle.observacion;

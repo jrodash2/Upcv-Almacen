@@ -60,21 +60,24 @@ def fuentes_departamento(departamento):
     ).select_related('solicitud__requerimiento', 'detalle_requerimiento')
     for detalle in detalles:
         solicitud = detalle.solicitud
-        if detalle.detalle_requerimiento_id and detalle.detalle_requerimiento.cancelado_en:
+        convertido = detalle.detalle_requerimiento
+        if convertido and convertido.cancelado_en:
             continue
-        consumido = Decimal(detalle.detalle_requerimiento.cantidad_despachada if detalle.detalle_requerimiento_id else 0)
+        consumido = Decimal(convertido.cantidad_despachada if convertido else 0)
         if detalle.asignacion_directa_id:
             consumos_exactos[detalle.asignacion_directa_id] += consumido
         reserva = ZERO
         if solicitud.estado == 'pendiente':
             reserva = Decimal(detalle.cantidad)
         elif solicitud.estado == 'convertida' and solicitud.requerimiento_id and solicitud.requerimiento.estado in ACTIVOS:
-            if not detalle.detalle_requerimiento_id:
+            if convertido:
+                reserva = max(ZERO, Decimal(detalle.cantidad_vigente) - consumido)
+            else:
                 # Los detalles antiguos no tenían vínculo: solo inferir si es inequívoco.
                 candidatos = solicitud.requerimiento.detalles.filter(articulo_id=detalle.articulo_id)
                 if candidatos.count() == 1:
                     consumido = Decimal(candidatos.first().cantidad_despachada)
-            reserva = max(ZERO, Decimal(detalle.cantidad) - consumido)
+                reserva = max(ZERO, Decimal(detalle.cantidad) - consumido)
         if detalle.asignacion_directa_id:
             reservas_exactas[detalle.asignacion_directa_id] += reserva
         else:
@@ -84,7 +87,7 @@ def fuentes_departamento(departamento):
         requerimiento__departamento=departamento, requerimiento__estado__in=ACTIVOS,
         requerimiento__solicitudes_origen__isnull=True,
     ):
-        reservas_heredadas[detalle.articulo_id] += max(ZERO, Decimal(detalle.cantidad - detalle.cantidad_despachada))
+        reservas_heredadas[detalle.articulo_id] += Decimal(detalle.cantidad_pendiente)
     consumo_heredado = defaultdict(Decimal)
     for articulo_id, total in despachado.items():
         exacto = sum((consumos_exactos[x.pk] for x in directas if x.articulo_id == articulo_id), ZERO)
@@ -171,6 +174,59 @@ def mensaje_saldo(fila, cantidad):
             f"disponibles en {origen} (asignación {fila['asignacion'].pk}). La cantidad solicitada es {cantidad_formato(cantidad)}.")
 
 
+def reserva_division_documentada(fuente):
+    """Total de las reservas de la fuente y filas convertidas sin vínculo exacto."""
+    total = 0
+    ambiguos = []
+    for detalle in fuente.detalles_solicitud.select_related('solicitud__requerimiento', 'detalle_requerimiento'):
+        convertido = detalle.detalle_requerimiento
+        if convertido and convertido.cancelado_en:
+            continue
+        solicitud = detalle.solicitud
+        if solicitud.estado == 'pendiente':
+            total += detalle.cantidad
+        elif solicitud.estado == 'convertida' and solicitud.requerimiento_id and solicitud.requerimiento.estado in ACTIVOS:
+            if convertido:
+                total += max(0, detalle.cantidad_vigente - convertido.cantidad_despachada)
+            else:
+                ambiguos.append(detalle.pk)
+    return total, ambiguos
+
+
+def ajustar_reserva_convertida(detalle, cantidad):
+    """Ajustar la reserva vigente bajo los bloqueos de departamento y requerimiento."""
+    requerimiento = detalle.requerimiento
+    origen = getattr(detalle, 'detalle_solicitud_origen', None)
+    if (origen is None or origen.solicitud.estado != 'convertida'
+            or origen.solicitud.requerimiento_id != requerimiento.pk
+            or origen.solicitud.departamento_id != requerimiento.departamento_id
+            or origen.articulo_id != detalle.articulo_id
+            or origen.cantidad_vigente != detalle.cantidad
+            or bool(origen.asignacion_directa_id) == bool(origen.division_articulo_ubicacion_id)):
+        raise ValidationError('Para cambiar la cantidad, el detalle debe tener una reserva de origen identificada.')
+
+    es_division = bool(origen.division_articulo_ubicacion_id)
+    clave = f'V:{origen.division_articulo_ubicacion_id}' if es_division else f'D:{origen.asignacion_directa_id}'
+    fila = next((f for f in fuentes_departamento(requerimiento.departamento) if f['fuente'] == clave), None)
+    if (not fila or fila['articulo'].pk != detalle.articulo_id or fila['requiere_revision']
+            or fila['reservado'] < detalle.cantidad_pendiente):
+        raise ValidationError('La reserva de la fuente original requiere revisión.')
+
+    diferencia = cantidad - detalle.cantidad
+    if diferencia > fila['disponible']:
+        limite = cantidad_formato(detalle.cantidad + fila['disponible'])
+        raise ValidationError(f'La fuente original permite hasta {limite} unidades para este detalle.')
+    if es_division:
+        fuente = fila['asignacion']
+        documentada, ambiguos = reserva_division_documentada(fuente)
+        if ambiguos or fuente.cantidad_reservada != documentada:
+            raise ValidationError('La reserva de división es inconsistente y requiere revisión.')
+        fuente.cantidad_reservada += diferencia
+        fuente.save(update_fields=['cantidad_reservada', 'fecha_actualizacion'])
+    origen.cantidad_editada = cantidad
+    origen.save(update_fields=['cantidad_editada'])
+
+
 def liberar_reservas_division(solicitud):
     """Cabecera ya bloqueada; usar solo una vez al cambiar a estado terminal."""
     for detalle in solicitud.detalles.select_related('detalle_requerimiento'):
@@ -178,7 +234,7 @@ def liberar_reservas_division(solicitud):
                 detalle.detalle_requerimiento_id and detalle.detalle_requerimiento.cancelado_en):
             continue
         consumido = detalle.detalle_requerimiento.cantidad_despachada if detalle.detalle_requerimiento_id else 0
-        restante = max(ZERO, Decimal(detalle.cantidad - consumido))
+        restante = max(ZERO, Decimal(detalle.cantidad_vigente - consumido))
         source = DivisionArticuloUbicacion.objects.get(pk=detalle.division_articulo_ubicacion_id)
         if source.cantidad_reservada < restante:
             raise ValidationError('La reserva histórica de división requiere revisión; no se modificaron saldos.')

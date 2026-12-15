@@ -5,7 +5,7 @@ from .consumo_historico_division import contexto_lectura, lectura_consumos
 
 from .formatos_cantidades import cantidad_formato, formato_excel_cantidad
 from .categorias_solicitud import filtrar_por_tipos, tipo_categoria
-from .disponibilidad import (fuentes_departamento, totales_departamento, bloquear_departamento, validar_y_reservar, liberar_reservas_division, resumen_global_articulo)
+from .disponibilidad import (ajustar_reserva_convertida, fuentes_departamento, totales_departamento, bloquear_departamento, validar_y_reservar, liberar_reservas_division, resumen_global_articulo)
 from datetime import datetime, timezone
 from venv import logger
 from django import forms
@@ -1112,51 +1112,71 @@ def detalle_requerimiento_api(request, detalle_id):
         raise Http404("Detalle no encontrado")
   
 @login_required
+@require_POST
 @transaction.atomic
 def editar_detalle_requerimiento(request):
-    if not request.user.groups.filter(name__in=['Administrador', 'Almacen', 'Departamento']).exists():
-        messages.error(request, "No tiene permiso para realizar esta acción.")
+    grupos = set(request.user.groups.values_list('name', flat=True))
+    es_administracion = request.user.is_superuser or bool(grupos & {'Administrador', 'Almacen'})
+    if 'Gestor' in grupos or not (es_administracion or 'Departamento' in grupos):
+        messages.error(request, 'No tiene permiso para realizar esta acción.')
         return redirect('almacen:acceso_denegado')
 
-    if request.method == 'POST':
-        detalle_id = request.POST.get('detalle_id')
-        articulo_id = request.POST.get('articulo')
-        cantidad = request.POST.get('cantidad')
-        observaciones = request.POST.get('observaciones')
+    detalle_id = request.POST.get('detalle_id', '')
+    if not detalle_id.isdecimal():
+        raise Http404('Detalle no encontrado')
+    detalle = get_object_or_404(DetalleRequerimiento, pk=detalle_id)
+    requerimiento = detalle.requerimiento
+    if not es_administracion and not UsuarioDepartamento.objects.filter(
+        usuario=request.user, departamento_id=requerimiento.departamento_id,
+    ).exists():
+        messages.error(request, 'No tiene permiso para editar este requerimiento.')
+        return redirect('almacen:acceso_denegado')
 
-        try:
-            detalle = DetalleRequerimiento.objects.get(id=detalle_id)
-            bloquear_departamento(detalle.requerimiento.departamento)
-            detalle = DetalleRequerimiento.objects.select_for_update().get(pk=detalle.pk)
-            if detalle.cantidad_despachada:
-                messages.error(request, 'Una línea con entregas conserva su artículo y cantidades.')
-                return redirect('almacen:detalle_requerimiento', requerimiento_id=detalle.requerimiento_id)
-            if detalle.requerimiento.solicitudes_origen.exists():
-                messages.error(request, 'Este detalle conserva una fuente reservada. Anule el requerimiento y cree una nueva solicitud para cambiar su desglose.')
-                return redirect('almacen:detalle_requerimiento', requerimiento_id=detalle.requerimiento_id)
-            articulo = Articulo.objects.get(id=articulo_id)
-            try:
-                nueva_cantidad = int(cantidad)
-            except (TypeError, ValueError):
-                nueva_cantidad = 0
-            saldo = sum((f['disponible'] for f in fuentes_departamento(detalle.requerimiento.departamento)
-                         if f['origen'] == 'Directo' and f['articulo'].pk == articulo.pk), Decimal('0'))
-            if articulo.pk == detalle.articulo_id:
-                saldo += max(0, detalle.cantidad - detalle.cantidad_despachada)
-            if detalle.requerimiento.estado not in ['pendiente', 'enviado'] or nueva_cantidad <= 0 or nueva_cantidad > saldo or nueva_cantidad < detalle.cantidad_despachada:
-                messages.error(request, 'La cantidad o el estado del requerimiento no permite modificar la reserva directa.')
-                return redirect('almacen:detalle_requerimiento', requerimiento_id=detalle.requerimiento_id)
+    bloquear_departamento(requerimiento.departamento)
+    requerimiento = Requerimiento.objects.select_for_update().get(pk=requerimiento.pk)
+    detalle = get_object_or_404(DetalleRequerimiento.objects.select_for_update(), pk=detalle.pk)
+    destino = redirect('almacen:detalle_requerimiento', requerimiento_id=requerimiento.pk)
+    if (requerimiento.estado not in ('pendiente', 'enviado') or detalle.estado != 'pendiente'
+            or detalle.cantidad_despachada):
+        messages.error(request, 'Solo se pueden editar detalles pendientes sin entregas de un requerimiento pendiente o enviado.')
+        return destino
+
+    try:
+        nueva_cantidad = int(request.POST.get('cantidad', ''))
+        articulo_id = int(request.POST.get('articulo', ''))
+    except (TypeError, ValueError):
+        messages.error(request, 'Seleccione un artículo e ingrese una cantidad entera válida.')
+        return destino
+    if nueva_cantidad <= 0:
+        messages.error(request, 'Ingrese una cantidad mayor que cero.')
+        return destino
+
+    try:
+        if requerimiento.solicitudes_origen.exists():
+            if articulo_id != detalle.articulo_id:
+                raise ValidationError('El artículo de este detalle está vinculado a la fuente de la solicitud original.')
+            if nueva_cantidad != detalle.cantidad:
+                ajustar_reserva_convertida(detalle, nueva_cantidad)
+        else:
+            articulo = Articulo.objects.filter(pk=articulo_id).first()
+            if articulo is None:
+                raise ValidationError('Seleccione un artículo válido.')
+            saldo = sum((f['disponible'] for f in fuentes_departamento(requerimiento.departamento)
+                         if f['origen'] == 'Directo' and f['articulo'].pk == articulo_id), Decimal('0'))
+            if articulo_id == detalle.articulo_id:
+                saldo += detalle.cantidad_pendiente
+            if nueva_cantidad > saldo:
+                raise ValidationError('La cantidad supera la reserva y el saldo directo disponibles.')
             detalle.articulo = articulo
-            detalle.cantidad = int(cantidad)
-            detalle.observacion = observaciones  # o 'observaciones' según modelo
-            detalle.save()
-            messages.success(request, "Detalle actualizado correctamente.")
-        except (DetalleRequerimiento.DoesNotExist, Articulo.DoesNotExist):
-            messages.error(request, "Error al actualizar el detalle.")
-        
-        return redirect('almacen:detalle_requerimiento', requerimiento_id=detalle.requerimiento.id)
-
-    return redirect('almacen:detalle_requerimiento')  # o donde quieras    
+        detalle.cantidad = nueva_cantidad
+        detalle.observacion = request.POST.get('observaciones', '')
+        detalle.save(update_fields=['articulo', 'cantidad', 'observacion'])
+    except ValidationError as error:
+        transaction.set_rollback(True)
+        messages.error(request, ' '.join(error.messages))
+    else:
+        messages.success(request, 'Detalle actualizado correctamente.')
+    return destino
 
 
 from decimal import Decimal

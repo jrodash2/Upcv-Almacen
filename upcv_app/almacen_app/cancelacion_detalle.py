@@ -1,12 +1,11 @@
 """Cancelación individual con reserva exacta y auditoría, sin borrar históricos."""
 import logging
-from decimal import Decimal
 
 from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.utils import timezone
 
-from .disponibilidad import ACTIVOS, bloquear_departamento, fuentes_departamento
+from .disponibilidad import bloquear_departamento, fuentes_departamento, reserva_division_documentada
 from .models import (Articulo, DetalleRequerimiento, DetalleSolicitudRequerimiento,
     DivisionArticuloUbicacion, Kardex, Requerimiento)
 
@@ -42,7 +41,7 @@ def cancelar_detalle_pendiente(pk, usuario, motivo, requerimiento_id=None):
         solicitud = origen.solicitud
         if (solicitud.requerimiento_id != req.pk or solicitud.departamento_id != req.departamento_id
                 or solicitud.estado != 'convertida' or origen.articulo_id != detalle.articulo_id
-                or origen.cantidad != detalle.cantidad
+                or origen.cantidad_vigente != detalle.cantidad
                 or bool(origen.asignacion_directa_id) == bool(origen.division_articulo_ubicacion_id)):
             raise ValidationError('La reserva o el origen del detalle es ambiguo; requiere revisión. No se modificaron saldos.')
         key = f'V:{origen.division_articulo_ubicacion_id}' if origen.division_articulo_ubicacion_id else f'D:{origen.asignacion_directa_id}'
@@ -52,18 +51,9 @@ def cancelar_detalle_pendiente(pk, usuario, motivo, requerimiento_id=None):
         if origen.division_articulo_ubicacion_id:
             source = DivisionArticuloUbicacion.objects.get(pk=origen.division_articulo_ubicacion_id)
             # No liberar la reserva de otra fila ante un contador histórico incoherente.
-            esperado = Decimal('0')
-            for ds in source.detalles_solicitud.select_related('solicitud__requerimiento', 'detalle_requerimiento'):
-                dr = ds.detalle_requerimiento if ds.detalle_requerimiento_id else None
-                if dr and dr.cancelado_en:
-                    continue
-                if ds.solicitud.estado == 'pendiente':
-                    esperado += ds.cantidad
-                elif (ds.solicitud.estado == 'convertida' and ds.solicitud.requerimiento_id
-                        and ds.solicitud.requerimiento.estado in ACTIVOS):
-                    if dr is None:
-                        raise ValidationError('Hay reservas históricas sin vínculo exacto en la fuente; requiere revisión.')
-                    esperado += max(0, ds.cantidad - dr.cantidad_despachada)
+            esperado, ambiguos = reserva_division_documentada(source)
+            if ambiguos:
+                raise ValidationError('Hay reservas históricas sin vínculo exacto en la fuente; requiere revisión.')
             if source.cantidad_reservada != esperado or source.cantidad_reservada < detalle.cantidad:
                 raise ValidationError('La reserva de división es inconsistente; requiere revisión. No se modificaron saldos.')
             source.cantidad_reservada -= detalle.cantidad
