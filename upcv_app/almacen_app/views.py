@@ -2034,7 +2034,7 @@ def buscar_proveedor_id(request, proveedor_id):
 @grupo_requerido('Administrador', 'Almacen')
 def crear_form1h(request):
     form1h_list = form1h.objects.all()
-    form = Form1hForm(request.POST or None)
+    form = Form1hForm(request.POST if request.method == 'POST' else None)
 
     if request.method == "POST":
         if form.is_valid():
@@ -2043,7 +2043,7 @@ def crear_form1h(request):
                 messages.success(request, 'Formulario 1H creado correctamente. Agregue los artículos del detalle.')
                 return redirect('almacen:agregar_detalle_factura', form1h_id=nuevo_formulario.id)
             except ValidationError as e:
-                messages.error(request, e.message)
+                form.add_error(None, e)
 
     return render(request, 'almacen/crear_form1h.html', {
         'form': form,

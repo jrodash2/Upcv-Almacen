@@ -76,6 +76,71 @@ class Form1hFormTests(TestCase):
         self.assertNotEqual(formulario.initial["programa"], primer_programa)
 
 
+class CrearForm1hTests(TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        cls.usuario = User.objects.create_user(username='crear-1h')
+        cls.usuario.groups.add(Group.objects.create(name='Almacen'))
+        cls.dependencia = Dependencia.objects.create(nombre='Dependencia de prueba')
+        cls.programa = Programa.objects.create(nombre='Programa de prueba')
+        cls.serie = Serie.objects.create(serie='F', numero_inicial=10, numero_final=20)
+
+    def setUp(self):
+        self.client.force_login(self.usuario)
+        self.url = reverse('almacen:crear_form1h')
+        self.datos = {
+            'numero_factura': 'A193DF20-2739358621', 'dependencia': self.dependencia.pk, 'programa': self.programa.pk,
+            'nit_proveedor': '1234567', 'telefono_proveedor': '12345678', 'direccion_proveedor': 'Dirección de prueba',
+        }
+
+    def test_crea_borrador_y_conserva_catalogos(self):
+        respuesta = self.client.post(self.url, self.datos)
+        formulario = form1h.objects.get(numero_factura=self.datos['numero_factura'])
+        self.assertRedirects(respuesta, reverse('almacen:agregar_detalle_factura', args=[formulario.pk]),
+                             fetch_redirect_response=False)
+        self.assertEqual(formulario.estado, 'borrador')
+        self.assertEqual((formulario.dependencia, formulario.programa), (self.dependencia, self.programa))
+        self.assertEqual(formulario.numero_serie_completo, 'F0010')
+        self.assertEqual(list(Dependencia.objects.all()), [self.dependencia])
+        self.assertEqual(list(Programa.objects.all()), [self.programa])
+
+    def test_programa_muestra_activo_al_crear_y_permite_reactivar_al_editar(self):
+        nuevo = self.client.get(reverse('almacen:crear_programa'))
+        self.assertContains(nuevo, 'name="activo"')
+        self.assertTrue(nuevo.context['form']['activo'].value())
+
+        Programa.objects.filter(pk=self.programa.pk).update(activo=False)
+        url = reverse('almacen:editar_programa', args=[self.programa.pk])
+        editar = self.client.get(url)
+        self.assertContains(editar, 'name="activo"')
+        self.assertFalse(editar.context['form']['activo'].value())
+        respuesta = self.client.post(url, {'nombre': self.programa.nombre, 'activo': 'on'})
+        self.assertRedirects(respuesta, reverse('almacen:crear_programa'))
+        self.programa.refresh_from_db()
+        self.assertTrue(self.programa.activo)
+
+    def test_factura_duplicada_muestra_el_error_y_conserva_los_datos(self):
+        form1h.objects.create(numero_factura=self.datos['numero_factura'])
+
+        respuesta = self.client.post(self.url, self.datos)
+
+        formulario = respuesta.context['form']
+        self.assertTrue(formulario.has_error('numero_factura', 'unique'))
+        self.assertContains(respuesta, 'Ya existe un Formulario 1H con este número de factura.')
+        self.assertContains(respuesta, 'getOrCreateInstance(document.getElementById("crearForm1hModal"))')
+        for campo in ('nit_proveedor', 'telefono_proveedor', 'direccion_proveedor'):
+            self.assertContains(respuesta, f'value="{self.datos[campo]}"')
+        self.assertEqual(form1h.objects.count(), 1)
+
+    def test_sin_serie_activa_muestra_el_error_de_guardado(self):
+        Serie.objects.filter(pk=self.serie.pk).update(activo=False)
+
+        respuesta = self.client.post(self.url, self.datos)
+
+        self.assertContains(respuesta, 'No hay series activas disponibles para asignar un número.')
+        self.assertFalse(form1h.objects.exists())
+
+
 class FormatoVisualTests(SimpleTestCase):
     def test_quetzales_usa_punto_decimal_y_coma_de_miles(self):
         casos = (

@@ -242,6 +242,9 @@ class Form1hForm(forms.ModelForm):
             'direccion_proveedor', 'numero_factura', 'dependencia', 'programa',
             'orden_compra', 'patente', 'fecha_factura'
         ]
+        error_messages = {
+            'numero_factura': {'unique': 'Ya existe un Formulario 1H con este número de factura.'},
+        }
         widgets = {
             'proveedor': forms.Select(attrs={'class': 'form-control'}),
             'nit_proveedor': forms.TextInput(attrs={'placeholder': 'NIT del proveedor', 'class': 'form-control'}),

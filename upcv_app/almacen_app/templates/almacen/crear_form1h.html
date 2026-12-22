@@ -145,6 +145,21 @@
           <!-- Formulario para Crear Formulario 1H -->
           <form method="post" id="form1h-form">
             {% csrf_token %}
+            {% if form.errors %}
+              <div class="alert alert-danger" role="alert">
+                <p class="mb-1">No se pudo crear el Formulario 1H.</p>
+                <ul class="mb-0">
+                  {% for error in form.non_field_errors %}
+                    <li>{{ error }}</li>
+                  {% endfor %}
+                  {% for campo in form %}
+                    {% for error in campo.errors %}
+                      <li><strong>{{ campo.label }}</strong> · {{ error }}</li>
+                    {% endfor %}
+                  {% endfor %}
+                </ul>
+              </div>
+            {% endif %}
             <div class="row">
               <div class="col-md-6 mb-3">
                 <label for="id_proveedor" class="form-label">Proveedor</label>
@@ -158,6 +173,7 @@
                   type="text"
                   id="id_nit_proveedor"
                   name="nit_proveedor"
+                  value="{{ form.nit_proveedor.value|default_if_none:'' }}"
                   class="form-control"
                   placeholder="Ingresa el NIT del proveedor"
                 />
@@ -171,6 +187,7 @@
                   type="text"
                   id="id_telefono_proveedor"
                   name="telefono_proveedor"
+                  value="{{ form.telefono_proveedor.value|default_if_none:'' }}"
                   class="form-control"
                   readonly
                 />
@@ -184,6 +201,7 @@
                   type="text"
                   id="id_direccion_proveedor"
                   name="direccion_proveedor"
+                  value="{{ form.direccion_proveedor.value|default_if_none:'' }}"
                   class="form-control"
                   readonly
                 />
@@ -234,6 +252,12 @@
 </div>
 
 <script>
+  {% if form.errors %}
+  document.addEventListener("DOMContentLoaded", function () {
+    bootstrap.Modal.getOrCreateInstance(document.getElementById("crearForm1hModal")).show();
+  });
+  {% endif %}
+
   // Evento para buscar por NIT
   document
     .getElementById("id_nit_proveedor")
