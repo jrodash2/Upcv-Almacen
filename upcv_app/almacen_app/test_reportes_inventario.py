@@ -71,6 +71,37 @@ class ReportesInventarioTests(TestCase):
         todos = self.hojas('renglon')
         self.assertEqual(todos.max_row, 7)
 
+    def test_reportes_y_excel_ordenan_por_codigo_numerico(self):
+        codigo_largo = str(10**49)
+        otro_codigo_largo = str(10**49 + 1)
+        codigos = ['1', '02', '2', '3', '10', codigo_largo, otro_codigo_largo, 'A-1']
+        articulos = Articulo.objects.bulk_create([
+            Articulo(codigo=codigo, nombre=f'Artículo {codigo}', renglon_presupuestario='243' if codigo == '1' else '268')
+            for codigo in reversed(codigos)
+        ])
+        AsignacionDetalleFactura.objects.bulk_create([
+            AsignacionDetalleFactura(articulo=articulo, destino=self.seccion, cantidad_asignada=1)
+            for articulo in articulos
+        ])
+        DivisionArticulo.objects.bulk_create([
+            DivisionArticulo(articulo=articulo, division=self.division, cantidad_asignada=1)
+            for articulo in articulos
+        ])
+
+        for reporte, filtros, esperados in (
+            ('general', {}, codigos[:-1] + ['=1+1', 'A-1', 'REP-707']),
+            ('renglon', {}, codigos[:-1] + ['=1+1', 'A-1', 'REP-707']),
+            ('renglon', {'renglon': 'codigo:268'}, codigos[1:] + ['REP-707']),
+            ('division', {'unidad': self.division.pk}, codigos),
+            ('departamento', {'unidad': self.seccion.pk}, codigos),
+        ):
+            with self.subTest(reporte=reporte, filtros=filtros):
+                respuesta = self.client.get(self.url(reporte), filtros)
+                self.assertEqual(respuesta.status_code, 200)
+                self.assertEqual([fila[0] for fila in respuesta.context['filas']], esperados)
+                hoja = self.hojas(reporte, **filtros)
+                self.assertEqual([celda.value for celda in hoja['A'][5:]], esperados)
+
     def test_reportes_por_unidad_distinguen_origenes_y_saldos(self):
         directa = AsignacionDetalleFactura.objects.create(articulo=self.articulo, destino=self.seccion, cantidad_asignada=5)
         solicitud = SolicitudRequerimiento.objects.create(usuario_solicitante=self.usuario, departamento=self.seccion)

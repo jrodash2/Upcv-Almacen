@@ -34,7 +34,9 @@ class FuentesDisponibilidadTests(TestCase):
 
     def test_stock_valora_solo_la_pagina_y_busca_en_todo_el_catalogo(self):
         articulos = Articulo.objects.bulk_create([
-            Articulo(codigo=f'PAG-{i:02}', nombre=f'Paginación {i:02}') for i in range(26)
+            Articulo(codigo=str(i), nombre=f'PAG- Paginación {26 - i:02}') for i in range(1, 26)
+        ] + [
+            Articulo(codigo='PAG-26', nombre='PAG- Paginación 00'),
         ])
         AsignacionDetalleFactura.objects.bulk_create([
             AsignacionDetalleFactura(articulo=articulo, destino=self.dept, cantidad_asignada=1)
@@ -55,7 +57,7 @@ class FuentesDisponibilidadTests(TestCase):
                              [articulos[-1].pk])
             valorar.assert_called_once_with(articulos[-1])
 
-        filtrada = self.client.get(ruta, {'q': 'PAG-25'})
+        filtrada = self.client.get(ruta, {'q': 'PAG-26'})
         self.assertEqual(filtrada.context['pagina_stock'].paginator.count, 1)
         self.assertEqual(filtrada.context['stock_list'][0]['articulo_id'], articulos[-1].pk)
         vacia = self.client.get(ruta, {'q': 'sin-coincidencias-123'})

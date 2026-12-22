@@ -4,6 +4,7 @@ import uuid
 from .consumo_historico_division import contexto_lectura, lectura_consumos
 
 from .formatos_cantidades import cantidad_formato, formato_excel_cantidad
+from .orden_articulos import orden_codigo
 from .categorias_solicitud import filtrar_por_tipos, tipo_categoria
 from .disponibilidad import (
     bloquear_departamento, fuentes_departamento, liberar_reservas_division,
@@ -1348,7 +1349,7 @@ def articulos_en_stock(busqueda=''):
             | Exists(directas.filter(destino__nombre__icontains=termino))
             | Exists(divisiones.filter(division__nombre__icontains=termino))
         )
-    return articulos.select_related('categoria').order_by('nombre', 'pk')
+    return articulos.select_related('categoria').order_by(*orden_codigo(), 'pk')
 
 
 @lectura_consumos

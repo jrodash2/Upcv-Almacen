@@ -4,7 +4,7 @@ from decimal import Decimal
 from django import forms
 from django.contrib.auth.decorators import login_required
 from django.core.paginator import Paginator
-from django.db.models import Case, CharField, Q, Value, When
+from django.db.models import Q
 from django.http import Http404, HttpResponse
 from django.shortcuts import render
 from django.utils import timezone
@@ -17,6 +17,7 @@ from .consumo_historico_division import lectura_consumos
 from .disponibilidad import fuentes_departamento
 from .formatos_cantidades import cantidad_formato, formato_excel_cantidad
 from .models import Articulo, Departamento, DivisionAlmacen, DivisionArticulo, existencias_generales_articulos
+from .orden_articulos import clave_codigo, orden_codigo
 from .utils import grupo_requerido
 
 TITULOS = {
@@ -29,7 +30,7 @@ COLUMNAS_ARTICULO = ('Código', 'Artículo', 'Categoría', 'Renglón presupuesta
 SIN_RENGLON = Q(renglon_presupuestario__isnull=True) | Q(renglon_presupuestario='')
 DESCRIPCIONES = {
     'general': 'Existencia física según el sistema. Incluye todos los artículos del catálogo, incluso con saldo cero.',
-    'renglon': 'Existencia física según el sistema, ordenada por renglón presupuestario.',
+    'renglon': 'Existencia física según el sistema, con filtro por renglón presupuestario y orden por código de artículo.',
     'departamento': (
         'Saldos bajo resguardo por origen de asignación. Disponible excluye reservas y consumos. '
         'Las filas de división corresponden a ubicaciones activas de este departamento.'
@@ -143,7 +144,7 @@ def reporte_inventario(request, reporte='general'):
     fecha = timezone.localtime()
     subtitulo = 'Catálogo completo'
     campo = None
-    articulos = Articulo.objects.select_related('categoria', 'unidad_medida', 'ubicacion').order_by('codigo', 'pk')
+    articulos = Articulo.objects.select_related('categoria', 'unidad_medida', 'ubicacion').order_by(*orden_codigo(), 'pk')
     columnas = (*COLUMNAS_ARTICULO, 'Ubicación registrada', 'Estado del artículo', 'Existencia según sistema')
     consulta = articulos
     preparar_filas = filas_existencia
@@ -170,10 +171,6 @@ def reporte_inventario(request, reporte='general'):
             raise Http404
         else:
             subtitulo = 'Todos los renglones'
-        consulta = consulta.order_by(
-            Case(When(SIN_RENGLON, then=Value('')), default='renglon_presupuestario', output_field=CharField()),
-            'codigo', 'pk',
-        )
     elif reporte in ('division', 'departamento'):
         modelo = DivisionAlmacen if reporte == 'division' else Departamento
         campo = forms.Form(request.GET if 'unidad' in request.GET else None)
@@ -189,12 +186,14 @@ def reporte_inventario(request, reporte='general'):
             if reporte == 'division':
                 consulta = DivisionArticulo.objects.filter(division=unidad).select_related(
                     'articulo__categoria', 'articulo__unidad_medida', 'division',
-                ).order_by('articulo__codigo', 'pk')
+                ).order_by(*orden_codigo('articulo__codigo'), 'pk')
                 preparar_filas = filas_division
                 columnas = (*COLUMNAS_ARTICULO, 'Compromiso vigente', 'Reservado', 'Consumido',
                             'Sin distribuir a ubicaciones', 'Estado del saldo')
             else:
-                consulta = sorted(fuentes_departamento(unidad), key=lambda fila: (fila['articulo'].codigo, fila['fuente']))
+                consulta = sorted(
+                    fuentes_departamento(unidad), key=lambda fila: (clave_codigo(fila['articulo'].codigo), fila['fuente']),
+                )
                 preparar_filas = filas_departamento
                 columnas = (*COLUMNAS_ARTICULO, 'Origen', 'Referencia', 'Bajo resguardo',
                             'Reservado', 'Consumido', 'Disponible', 'Estado del saldo')
