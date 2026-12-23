@@ -83,7 +83,15 @@ def reconstruir(articulo, *, incluir_cierre=True):
 
 def costos_existencias(articulos):
     """Costo promedio vigente y saldo monetario del Kardex por artículo."""
-    articulo_ids = [articulo.pk for articulo in articulos]
+    return {
+        articulo_id: (moneda(total / unidades) if unidades > 0 else CERO, total)
+        for articulo_id, (unidades, total) in saldos_valorados(articulo.pk for articulo in articulos).items()
+    }
+
+
+def saldos_valorados(articulo_ids):
+    """Unidades y saldo monetario del Kardex por artículo."""
+    articulo_ids = list(dict.fromkeys(articulo_ids))
     if not articulo_ids:
         return {}
 
@@ -105,17 +113,15 @@ def costos_existencias(articulos):
         articulo__codigo='675', articulo_id__in=articulo_ids,
     ).select_related('reversion')}
 
-    costos = {}
+    saldos = {}
     for articulo_id in articulo_ids:
         importes, ajustes = legados[articulo_id]
         _, totales = _reconstruir_movimientos(
             movimientos_por_articulo[articulo_id], importes, ajustes, compensaciones[articulo_id],
             originales, cierres.get(articulo_id),
         )
-        unidades = totales['saldo_final_unidades']
-        total = totales['saldo_final_costo']
-        costos[articulo_id] = (moneda(total / unidades) if unidades > 0 else CERO, total)
-    return costos
+        saldos[articulo_id] = (totales['saldo_final_unidades'], totales['saldo_final_costo'])
+    return saldos
 
 
 def _reconstruir_movimientos(movimientos, importes_previos, ajustes_previos, compensaciones, originales_por_reversion, cierre):

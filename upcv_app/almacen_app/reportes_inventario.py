@@ -1,6 +1,5 @@
 """Consultas de inventario actual y exportación para toma física y oficios."""
 from decimal import Decimal
-from functools import partial
 
 from django import forms
 from django.contrib.auth.decorators import login_required
@@ -21,7 +20,7 @@ from .models import Articulo, Departamento, DivisionAlmacen, DivisionArticulo, e
 from .orden_articulos import clave_codigo, orden_codigo
 from .templatetags.moneda_filters import quetzales
 from .utils import grupo_requerido
-from .valoracion_inventario import costos_existencias
+from .valoracion_inventario import CERO, costos_existencias, moneda, saldos_valorados
 
 TITULOS = {
     'general': 'Inventario general',
@@ -37,14 +36,16 @@ DESCRIPCIONES = {
         'Existencia física según el sistema y costos según la valoración del Kardex. '
         'Incluye todos los artículos del catálogo, incluso con saldo cero.'
     ),
-    'renglon': 'Existencia física según el sistema, con filtro por renglón presupuestario y orden por código de artículo.',
+    'renglon': 'Existencia física y valoración del Kardex, con filtro por renglón presupuestario.',
     'departamento': (
         'Saldos bajo resguardo por origen de asignación. Disponible excluye reservas y consumos. '
-        'Las filas de división corresponden a ubicaciones activas de este departamento.'
+        'Las filas de división corresponden a ubicaciones activas de este departamento. '
+        'El costo total corresponde a las unidades bajo resguardo, incluidas las reservadas.'
     ),
     'division': (
         'Saldos bajo resguardo de la división, después de liberaciones y consumos. '
-        'Sin distribuir indica lo que todavía puede asignarse a ubicaciones.'
+        'Sin distribuir indica lo que todavía puede asignarse a ubicaciones. '
+        'El costo total corresponde al compromiso vigente, incluidas las unidades reservadas.'
     ),
 }
 
@@ -57,33 +58,50 @@ def datos_articulo(articulo):
     )
 
 
-def filas_existencia(articulos, *, con_costos=False):
+def filas_existencia(articulos):
     articulos = list(articulos)
     saldos = existencias_generales_articulos([a.pk for a in articulos])
-    costos = costos_existencias(articulos) if con_costos else {}
+    costos = costos_existencias(articulos)
     return [
         (*datos_articulo(a), a.ubicacion.nombre if a.ubicacion_id else 'Sin ubicación',
-         'Activo' if a.activo else 'Inactivo', saldos[a.pk], *costos.get(a.pk, ()))
+         'Activo' if a.activo else 'Inactivo', saldos[a.pk], *costos[a.pk])
         for a in articulos
     ]
 
 
+def costos_bajo_resguardo(saldo, cantidad):
+    unidades, importe = saldo
+    if unidades <= 0:
+        return CERO, CERO
+    return moneda(importe / unidades), moneda(importe * max(0, cantidad) / unidades)
+
+
 def filas_departamento(fuentes):
-    return [
-        (*datos_articulo(f['articulo']), f['division'] or 'Asignación directa', f['fuente'],
-         max(0, f['cantidad_asignada'] - f['consumido']), f['reservado'], f['consumido'],
-         f['disponible'], 'Requiere revisión' if f['requiere_revision'] else '')
-        for f in fuentes
-    ]
+    fuentes = list(fuentes)
+    saldos = saldos_valorados(fuente['articulo'].pk for fuente in fuentes)
+    filas = []
+    for fuente in fuentes:
+        articulo = fuente['articulo']
+        bajo_resguardo = max(0, fuente['cantidad_asignada'] - fuente['consumido'])
+        filas.append((
+            *datos_articulo(articulo), fuente['division'] or 'Asignación directa', fuente['fuente'],
+            bajo_resguardo, fuente['reservado'], fuente['consumido'], fuente['disponible'],
+            'Requiere revisión' if fuente['requiere_revision'] else '',
+            *costos_bajo_resguardo(saldos[articulo.pk], bajo_resguardo),
+        ))
+    return filas
 
 
 @lectura_consumos
 def filas_division(asignaciones):
+    asignaciones = list(asignaciones)
+    saldos = saldos_valorados(asignacion.articulo_id for asignacion in asignaciones)
     filas = []
     for asignacion in asignaciones:
         consumido = asignacion.total_consumido
         reservado = asignacion.total_reservado
         vigente = asignacion.cantidad_vigente
+        compromiso = vigente - consumido
         distribuido = asignacion.total_asignado_ubicaciones
         revisar = vigente < distribuido or distribuido < consumido + reservado
         activo = asignacion.activo and asignacion.division.activa
@@ -91,8 +109,9 @@ def filas_division(asignaciones):
             ('Asignación o división inactiva', not activo), ('Requiere revisión', revisar),
         ) if mostrar)
         filas.append((
-            *datos_articulo(asignacion.articulo), vigente - consumido, reservado, consumido,
+            *datos_articulo(asignacion.articulo), compromiso, reservado, consumido,
             max(0, vigente - distribuido) if activo and not revisar else 0, estado,
+            *costos_bajo_resguardo(saldos[asignacion.articulo_id], compromiso),
         ))
     return filas
 
@@ -168,10 +187,7 @@ def reporte_inventario(request, reporte='general'):
     consulta = articulos
     preparar_filas = filas_existencia
 
-    if reporte == 'general':
-        columnas += COLUMNAS_COSTO
-        preparar_filas = partial(filas_existencia, con_costos=True)
-    elif reporte == 'renglon':
+    if reporte == 'renglon':
         renglon = request.GET.get('renglon', '')
         renglones = Articulo.objects.exclude(SIN_RENGLON).order_by('renglon_presupuestario').values_list(
             'renglon_presupuestario', flat=True,
@@ -220,6 +236,7 @@ def reporte_inventario(request, reporte='general'):
                 columnas = (*COLUMNAS_ARTICULO, 'Origen', 'Referencia', 'Bajo resguardo',
                             'Reservado', 'Consumido', 'Disponible', 'Estado del saldo')
 
+    columnas += COLUMNAS_COSTO
     pagina = None
     filas = []
     if consulta is not None:
