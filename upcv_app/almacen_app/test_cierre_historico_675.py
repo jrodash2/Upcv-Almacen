@@ -211,6 +211,9 @@ class CierreHistorico675Tests(TransactionTestCase):
         self.assertEqual(filas[6].pk, posterior.pk)
         self.assertEqual((filas[6].saldo_calculado, filas[6].saldo_costo_total), (1200, 24960))
 
+        inventario = self.client.get(reverse('almacen:reporte_inventario_general'))
+        self.assertEqual(inventario.context['filas'][0][-3:], ['1,200', 'Q20.80', 'Q24,960.00'])
+
         pdf = self.client.get(reverse('almacen:exportar_kardex_pdf', args=args))
         paginas = PdfReader(BytesIO(pdf.content)).pages
         self.assertEqual(len(paginas), 1)

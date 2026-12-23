@@ -1,5 +1,6 @@
 """Consultas de inventario actual y exportación para toma física y oficios."""
 from decimal import Decimal
+from functools import partial
 
 from django import forms
 from django.contrib.auth.decorators import login_required
@@ -18,7 +19,9 @@ from .disponibilidad import fuentes_departamento
 from .formatos_cantidades import cantidad_formato, formato_excel_cantidad
 from .models import Articulo, Departamento, DivisionAlmacen, DivisionArticulo, existencias_generales_articulos
 from .orden_articulos import clave_codigo, orden_codigo
+from .templatetags.moneda_filters import quetzales
 from .utils import grupo_requerido
+from .valoracion_inventario import costos_existencias
 
 TITULOS = {
     'general': 'Inventario general',
@@ -27,9 +30,13 @@ TITULOS = {
     'departamento': 'Inventario por departamento',
 }
 COLUMNAS_ARTICULO = ('Código', 'Artículo', 'Categoría', 'Renglón presupuestario', 'Unidad de medida')
+COLUMNAS_COSTO = ('Costo unitario', 'Costo total')
 SIN_RENGLON = Q(renglon_presupuestario__isnull=True) | Q(renglon_presupuestario='')
 DESCRIPCIONES = {
-    'general': 'Existencia física según el sistema. Incluye todos los artículos del catálogo, incluso con saldo cero.',
+    'general': (
+        'Existencia física según el sistema y costos según la valoración del Kardex. '
+        'Incluye todos los artículos del catálogo, incluso con saldo cero.'
+    ),
     'renglon': 'Existencia física según el sistema, con filtro por renglón presupuestario y orden por código de artículo.',
     'departamento': (
         'Saldos bajo resguardo por origen de asignación. Disponible excluye reservas y consumos. '
@@ -50,12 +57,13 @@ def datos_articulo(articulo):
     )
 
 
-def filas_existencia(articulos):
+def filas_existencia(articulos, *, con_costos=False):
     articulos = list(articulos)
     saldos = existencias_generales_articulos([a.pk for a in articulos])
+    costos = costos_existencias(articulos) if con_costos else {}
     return [
         (*datos_articulo(a), a.ubicacion.nombre if a.ubicacion_id else 'Sin ubicación',
-         'Activo' if a.activo else 'Inactivo', saldos[a.pk])
+         'Activo' if a.activo else 'Inactivo', saldos[a.pk], *costos.get(a.pk, ()))
         for a in articulos
     ]
 
@@ -89,6 +97,14 @@ def filas_division(asignaciones):
     return filas
 
 
+def formatear_celda(columna, valor):
+    if columna in COLUMNAS_COSTO:
+        return quetzales(valor)
+    if isinstance(valor, (int, Decimal)):
+        return cantidad_formato(valor)
+    return valor
+
+
 def excel_inventario(reporte, subtitulo, fecha, columnas, filas):
     libro = Workbook()
     hoja = libro.active
@@ -100,6 +116,7 @@ def excel_inventario(reporte, subtitulo, fecha, columnas, filas):
     toma_fisica = reporte in ('general', 'renglon')
     if toma_fisica:
         columnas.extend(('Conteo físico', 'Observaciones'))
+    columnas_monetarias = {indice for indice, columna in enumerate(columnas, 1) if columna in COLUMNAS_COSTO}
     hoja.append(columnas)
     for fila in filas:
         hoja.append(fila)
@@ -107,7 +124,9 @@ def excel_inventario(reporte, subtitulo, fecha, columnas, filas):
             if isinstance(celda.value, str):
                 celda.data_type = 's'
             elif isinstance(celda.value, (int, Decimal)):
-                celda.number_format = formato_excel_cantidad(celda.value)
+                celda.number_format = (
+                    '"Q"#,##0.00' if celda.column in columnas_monetarias else formato_excel_cantidad(celda.value)
+                )
     ultimo = get_column_letter(len(columnas))
     for indice in range(1, 5):
         hoja.merge_cells(start_row=indice, start_column=1, end_row=indice, end_column=len(columnas))
@@ -149,7 +168,10 @@ def reporte_inventario(request, reporte='general'):
     consulta = articulos
     preparar_filas = filas_existencia
 
-    if reporte == 'renglon':
+    if reporte == 'general':
+        columnas += COLUMNAS_COSTO
+        preparar_filas = partial(filas_existencia, con_costos=True)
+    elif reporte == 'renglon':
         renglon = request.GET.get('renglon', '')
         renglones = Articulo.objects.exclude(SIN_RENGLON).order_by('renglon_presupuestario').values_list(
             'renglon_presupuestario', flat=True,
@@ -205,9 +227,13 @@ def reporte_inventario(request, reporte='general'):
             return excel_inventario(reporte, subtitulo, fecha, columnas, preparar_filas(consulta))
         pagina = Paginator(consulta, 25).get_page(request.GET.get('pagina'))
         filas = preparar_filas(pagina.object_list)
+    filas_visibles = [
+        [formatear_celda(columna, valor) for columna, valor in zip(columnas, fila)]
+        for fila in filas
+    ]
     return render(request, 'almacen/reportes_inventario.html', {
         'reportes': TITULOS, 'reporte': reporte, 'titulo': TITULOS[reporte], 'subtitulo': subtitulo,
         'descripcion': DESCRIPCIONES[reporte], 'fecha': fecha, 'form': campo, 'columnas': columnas,
-        'filas': [[cantidad_formato(v) if isinstance(v, (int, Decimal)) else v for v in fila] for fila in filas],
+        'filas': filas_visibles,
         'pagina': pagina,
     }, status=400 if descarga else 200)

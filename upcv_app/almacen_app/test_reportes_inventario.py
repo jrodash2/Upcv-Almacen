@@ -57,8 +57,32 @@ class ReportesInventarioTests(TestCase):
         self.assertEqual(hoja.max_row, 32)
         self.assertEqual((hoja['A6'].value, hoja['A6'].data_type, hoja['H6'].value), ('=1+1', 's', 0))
         self.assertEqual((hoja['A32'].value, hoja['H32'].value), ('REP-707', 17))
-        self.assertEqual((hoja['I5'].value, hoja['J5'].value), ('Conteo físico', 'Observaciones'))
-        self.assertIsNone(hoja['I32'].value)
+        self.assertEqual((hoja['K5'].value, hoja['L5'].value), ('Conteo físico', 'Observaciones'))
+        self.assertIsNone(hoja['K32'].value)
+
+    def test_inventario_general_muestra_y_exporta_la_valoracion_vigente(self):
+        documento = form1h.objects.create(numero_factura='INGRESO-COSTOS', numero_serie=2, estado='confirmado')
+        DetalleFactura.objects.create(
+            form1h=documento, articulo=self.articulo, cantidad=10, precio_unitario=4, renglon=268, id_linea=1,
+        )
+        requerimiento = Requerimiento.objects.create(departamento=self.seccion, creado_por=self.usuario)
+        DetalleRequerimiento.objects.create(
+            requerimiento=requerimiento, articulo=self.articulo, cantidad=5, cantidad_despachada=5, estado='despachado',
+        )
+
+        vista = self.client.get(self.url('general'))
+        self.assertEqual(vista.context['columnas'][-2:], ('Costo unitario', 'Costo total'))
+        self.assertEqual(vista.context['filas'][0][-3:], ['0', 'Q0.00', 'Q0.00'])
+        self.assertEqual(vista.context['filas'][1][-3:], ['25', 'Q2.67', 'Q66.67'])
+        self.assertContains(vista, 'Q66.67')
+
+        hoja = self.hojas('general')
+        self.assertEqual((hoja['I5'].value, hoja['J5'].value), ('Costo unitario', 'Costo total'))
+        self.assertEqual((hoja['I6'].value, hoja['J6'].value), (0, 0))
+        self.assertEqual((hoja['I7'].value, hoja['J7'].value), (2.67, 66.67))
+        for celda in (hoja['I7'], hoja['J7']):
+            self.assertEqual(celda.data_type, 'n')
+            self.assertEqual(celda.number_format, '"Q"#,##0.00')
 
     def test_renglon_filtra_consulta_y_descarga_e_incluye_sin_renglon(self):
         vista = self.client.get(self.url('renglon'), {'renglon': 'codigo:268'})
@@ -66,6 +90,7 @@ class ReportesInventarioTests(TestCase):
         self.assertEqual(vista.context['pagina'].paginator.count, 1)
         hoja = self.hojas('renglon', renglon='codigo:268')
         self.assertEqual((hoja['A6'].value, hoja['D6'].value, hoja.max_row), ('REP-707', '268', 6))
+        self.assertEqual((hoja['I5'].value, hoja['J5'].value), ('Conteo físico', 'Observaciones'))
         sin_renglon = self.hojas('renglon', renglon='sin-renglon')
         self.assertEqual(sin_renglon['A6'].value, '=1+1')
         todos = self.hojas('renglon')

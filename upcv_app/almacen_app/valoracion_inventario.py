@@ -1,5 +1,5 @@
 """Libro de valoración para movimientos físicos y compensaciones monetarias."""
-from collections import deque
+from collections import defaultdict, deque
 from decimal import Decimal, ROUND_HALF_EVEN, localcontext
 
 from django.core.exceptions import ValidationError
@@ -20,30 +20,42 @@ def moneda(importe):
 
 def leer_legado(articulo_id):
     """Importes históricos de instalaciones que aplicaron la versión retirada."""
+    return _leer_legado_por_articulo([articulo_id])[articulo_id]
+
+
+def _leer_legado_por_articulo(articulo_ids):
+    datos = defaultdict(lambda: ({}, deque()))
     if connection.vendor != 'postgresql':
-        return {}, deque()
+        return datos
     with connection.cursor() as cursor:
         cursor.execute(
             """SELECT EXISTS (SELECT 1 FROM django_migrations WHERE app = 'almacen_app'
                AND name = '0062_valoracion_inventario')"""
         )
         if not cursor.fetchone()[0]:
-            return {}, deque()
+            return datos
         cursor.execute(
-            'SELECT id, valor_movimiento, fecha_valoracion FROM almacen_app_kardex WHERE articulo_id = %s',
-            [articulo_id],
+            'SELECT articulo_id, id, valor_movimiento, fecha_valoracion FROM almacen_app_kardex WHERE articulo_id = ANY(%s)',
+            [articulo_ids],
         )
-        importes = {pk: (valor, fecha) for pk, valor, fecha in cursor.fetchall()}
+        for articulo_id, pk, valor, fecha in cursor.fetchall():
+            datos[articulo_id][0][pk] = (valor, fecha)
         cursor.execute(
-            """SELECT a.fecha, a.importe FROM almacen_app_ajustevaloracion a
+            """SELECT c.articulo_id, a.fecha, a.importe FROM almacen_app_ajustevaloracion a
                JOIN almacen_app_conciliacionvaloracion c ON c.id = a.conciliacion_id
-               WHERE c.articulo_id = %s ORDER BY a.fecha, a.id""", [articulo_id],
+               WHERE c.articulo_id = ANY(%s) ORDER BY a.fecha, a.id""", [articulo_ids],
         )
-        return importes, deque(cursor.fetchall())
+        for articulo_id, fecha, importe in cursor.fetchall():
+            datos[articulo_id][1].append((fecha, importe))
+    return datos
 
 
 def movimientos_fisicos(articulo):
-    return Kardex.objects.filter(articulo=articulo).exclude(estado='borrador_anulado').exclude(
+    return _filtrar_movimientos_fisicos(Kardex.objects.filter(articulo=articulo))
+
+
+def _filtrar_movimientos_fisicos(movimientos):
+    return movimientos.exclude(estado='borrador_anulado').exclude(
         Q(tipo_movimiento='INGRESO', fuente_factura__isnull=False)
         & ~Q(fuente_factura__form1h__estado='confirmado') & ~Q(estado='reversion')
     )
@@ -60,17 +72,58 @@ def reconstruir(articulo, *, incluir_cierre=True):
         'movimiento_revertido__fuente_despacho__requerimiento__departamento',
     ))
     importes_previos, ajustes_previos = leer_legado(articulo.pk) if incluir_cierre else ({}, [])
+    compensaciones = dict(CompensacionInventario.objects.filter(reversion__articulo=articulo).values_list(
+        'reversion__movimiento_reversion_id', 'importe',
+    )) if incluir_cierre else {}
+    originales = dict(ReversionMovimiento.objects.filter(
+        movimiento_reversion_id__in=[movimiento.pk for movimiento in movimientos]
+    ).values_list('movimiento_reversion_id', 'movimiento_original_id'))
+    return _reconstruir_movimientos(movimientos, importes_previos, ajustes_previos, compensaciones, originales, cierre)
+
+
+def costos_existencias(articulos):
+    """Costo promedio vigente y saldo monetario del Kardex por artículo."""
+    articulo_ids = [articulo.pk for articulo in articulos]
+    if not articulo_ids:
+        return {}
+
+    movimientos_por_articulo = defaultdict(list)
+    movimientos = _filtrar_movimientos_fisicos(Kardex.objects.filter(articulo_id__in=articulo_ids))
+    for movimiento in movimientos.select_related('fuente_factura', 'valoracion_nueva').order_by():
+        movimientos_por_articulo[movimiento.articulo_id].append(movimiento)
+
+    legados = _leer_legado_por_articulo(articulo_ids)
+    compensaciones = defaultdict(dict)
+    for articulo_id, movimiento_id, importe in CompensacionInventario.objects.filter(
+        reversion__articulo_id__in=articulo_ids,
+    ).values_list('reversion__articulo_id', 'reversion__movimiento_reversion_id', 'importe'):
+        compensaciones[articulo_id][movimiento_id] = importe
+    originales = dict(ReversionMovimiento.objects.filter(
+        movimiento_reversion__articulo_id__in=articulo_ids,
+    ).values_list('movimiento_reversion_id', 'movimiento_original_id'))
+    cierres = {cierre.articulo_id: cierre for cierre in CierreHistorico675.objects.filter(
+        articulo__codigo='675', articulo_id__in=articulo_ids,
+    ).select_related('reversion')}
+
+    costos = {}
+    for articulo_id in articulo_ids:
+        importes, ajustes = legados[articulo_id]
+        _, totales = _reconstruir_movimientos(
+            movimientos_por_articulo[articulo_id], importes, ajustes, compensaciones[articulo_id],
+            originales, cierres.get(articulo_id),
+        )
+        unidades = totales['saldo_final_unidades']
+        total = totales['saldo_final_costo']
+        costos[articulo_id] = (moneda(total / unidades) if unidades > 0 else CERO, total)
+    return costos
+
+
+def _reconstruir_movimientos(movimientos, importes_previos, ajustes_previos, compensaciones, originales_por_reversion, cierre):
     fechas_legadas = {pk: fecha for pk, (_, fecha) in importes_previos.items()}
     for movimiento in movimientos:
         valor = getattr(movimiento, 'valoracion_nueva', None)
         movimiento.fecha = valor.fecha_efectiva if valor else (fechas_legadas.get(movimiento.pk) or movimiento.fecha)
     movimientos.sort(key=lambda fila: (fila.fecha, fila.pk))
-    compensaciones = dict(CompensacionInventario.objects.filter(reversion__articulo=articulo).values_list(
-        'reversion__movimiento_reversion_id', 'importe'))
-    reversiones = ReversionMovimiento.objects.filter(
-        movimiento_reversion_id__in=[movimiento.id for movimiento in movimientos]
-    ).values_list('movimiento_reversion_id', 'movimiento_original_id')
-    originales_por_reversion = dict(reversiones)
     costos_por_movimiento = {}
 
     saldo_unidades = 0
@@ -137,7 +190,7 @@ def reconstruir(articulo, *, incluir_cierre=True):
             totales['total_salidas'] += cantidad
             totales['total_costo_salidas'] += costo_total
 
-        compensacion = compensaciones.get(movimiento.pk, CERO) if incluir_cierre else CERO
+        compensacion = compensaciones.get(movimiento.pk, CERO)
         saldo_costo += compensacion
         ajuste_periodo = compensacion
         if cierre and cierre.reversion.movimiento_reversion_id == movimiento.pk:
